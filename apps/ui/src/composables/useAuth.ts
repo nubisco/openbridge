@@ -4,17 +4,17 @@ export interface AuthUser {
   id: string
   email: string
   /**
-   * Platform avatar URL, absent when the person has no avatar. The daemon only
+   * Accord avatar URL, absent when the person has no avatar. The daemon only
    * ever passes on a URL served by the issuer, and it can go stale between
    * sign-ins because a replaced avatar's URL returns 404, so anything rendering
    * it must fall back to initials.
    */
   picture?: string
-  /** Display name from the platform, absent when it sent none. */
+  /** Display name from Accord, absent when it sent none. */
   name?: string
 }
 
-export interface PlatformAuthConfig {
+export interface AccordAuthConfig {
   enabled: boolean
   issuer: string | null
   /**
@@ -27,11 +27,11 @@ export interface PlatformAuthConfig {
 }
 
 /** The browser-facing Accord origin, the issuer when none was configured. */
-function authOrigin(cfg: PlatformAuthConfig | null): string | null {
+function authOrigin(cfg: AccordAuthConfig | null): string | null {
   return cfg?.authOrigin ?? cfg?.issuer ?? null
 }
 
-export interface PlatformIdentity {
+export interface AccordIdentity {
   sub: string
   email: string
   name?: string
@@ -39,7 +39,7 @@ export interface PlatformIdentity {
 }
 
 export interface LoginOptions {
-  /** Resume or switch to a specific account (platform pre-selects it). */
+  /** Resume or switch to a specific account (Accord pre-selects it). */
   loginHint?: string
   /** 'login' forces a fresh OTP; 'select_account' shows the account chooser. */
   prompt?: 'login' | 'select_account'
@@ -51,16 +51,16 @@ export interface LoginOptions {
   expectedSub?: string
 }
 
-const STATE_KEY = 'openbridge_platform_state'
-const EXPECTED_SUB_KEY = 'openbridge_platform_expected_sub'
+export const STATE_KEY = 'openbridge_accord_state'
+export const EXPECTED_SUB_KEY = 'openbridge_accord_expected_sub'
 // Remembers the account this app last used on this browser, so a session
 // expiry can resume the SAME subject (login_hint + expected_sub) instead of
-// whatever identity the platform would otherwise pick.
+// whatever identity Accord would otherwise pick.
 const LAST_ACCOUNT_KEY = 'openbridge_last_account'
 
 // Module-level singletons: all callers share the same state.
 const user = ref<AuthUser | null>(null)
-const config = ref<PlatformAuthConfig | null>(null)
+const config = ref<AccordAuthConfig | null>(null)
 const ready = ref(false)
 
 interface LastAccount {
@@ -69,15 +69,15 @@ interface LastAccount {
 }
 
 export function useAuth() {
-  async function loadConfig(): Promise<PlatformAuthConfig> {
+  async function loadConfig(): Promise<AccordAuthConfig> {
     if (config.value) return config.value
-    const res = await fetch('/auth/platform/config')
+    const res = await fetch('/auth/accord/config')
     if (!res.ok) {
-      const fallback: PlatformAuthConfig = { enabled: false, issuer: null, appId: null }
+      const fallback: AccordAuthConfig = { enabled: false, issuer: null, appId: null }
       config.value = fallback
       return fallback
     }
-    const data = (await res.json()) as PlatformAuthConfig
+    const data = (await res.json()) as AccordAuthConfig
     config.value = data
     return data
   }
@@ -136,7 +136,7 @@ export function useAuth() {
     }
   }
 
-  async function startPlatformLogin(options: LoginOptions = {}): Promise<void> {
+  async function startAccordLogin(options: LoginOptions = {}): Promise<void> {
     const cfg = await loadConfig()
     const origin = authOrigin(cfg)
     if (!cfg.enabled || !origin) return
@@ -154,7 +154,7 @@ export function useAuth() {
     ssoUrl.searchParams.set('app_id', appId)
     ssoUrl.searchParams.set('redirect_uri', redirectUri)
     ssoUrl.searchParams.set('state', state)
-    // No prompt by default: the platform resolves this app's pinned identity
+    // No prompt by default: Accord resolves this app's pinned identity
     // (or shows its account chooser), and never hands us a login performed
     // for another product. Explicit prompts are only for "add account" /
     // "choose account" actions.
@@ -167,38 +167,38 @@ export function useAuth() {
   async function resumeLastAccount(): Promise<boolean> {
     const last = getLastAccount()
     if (!last) return false
-    await startPlatformLogin({ loginHint: last.email, expectedSub: last.sub })
+    await startAccordLogin({ loginHint: last.email, expectedSub: last.sub })
     return true
   }
 
   /** Explicit switch to another signed-in (or new) account. */
   async function switchAccount(email: string): Promise<void> {
-    await startPlatformLogin({ loginHint: email })
+    await startAccordLogin({ loginHint: email })
   }
 
   /** Sign in an additional account via a fresh OTP. */
   async function addAccount(): Promise<void> {
-    await startPlatformLogin({ prompt: 'login' })
+    await startAccordLogin({ prompt: 'login' })
   }
 
   /** Let the user pick among the identities on this browser. */
   async function chooseAccount(): Promise<void> {
-    await startPlatformLogin({ prompt: 'select_account' })
+    await startAccordLogin({ prompt: 'select_account' })
   }
 
   /**
-   * Identities signed in on this browser. Requires the platform session
+   * Identities signed in on this browser. Requires Accord's session
    * cookie to be visible cross-origin (CORS + cookie policy); returns []
    * whenever it is not, and callers fall back to the redirect flows.
    */
-  async function listIdentities(): Promise<PlatformIdentity[]> {
+  async function listIdentities(): Promise<AccordIdentity[]> {
     const cfg = await loadConfig()
     const origin = authOrigin(cfg)
     if (!cfg.enabled || !origin) return []
     try {
       const res = await fetch(`${origin}/api/auth/identities`, { credentials: 'include' })
       if (!res.ok) return []
-      const data = (await res.json()) as { identities?: PlatformIdentity[] }
+      const data = (await res.json()) as { identities?: AccordIdentity[] }
       return data.identities ?? []
     } catch {
       return []
@@ -206,12 +206,12 @@ export function useAuth() {
   }
 
   /**
-   * Sign out of THIS app only. The platform browser session (and any other
+   * Sign out of THIS app only. Accord's browser session (and any other
    * signed-in products) is left untouched: in the multi-account model an
    * app-level sign-out must not destroy other apps' identities.
    */
   /**
-   * Sign one identity out of the platform browser session without touching
+   * Sign one identity out of Accord's browser session without touching
    * the others. Any app pinned to it falls back to the account chooser on
    * its next authorize round-trip. Needs the same cross-origin cookie
    * access as listIdentities; best-effort otherwise.
@@ -241,7 +241,7 @@ export function useAuth() {
   }
 
   /**
-   * Sign out of the platform entirely: destroys the platform browser session
+   * Sign out of Accord entirely: destroys Accord's browser session
    * (all identities, all apps) in addition to the local one. Explicit and
    * destructive: only for the dedicated menu action.
    */
@@ -264,11 +264,11 @@ export function useAuth() {
   }
 
   /**
-   * True when the issuer is Nubisco Platform, rather than some other provider a
+   * True when the issuer is Nubisco's Accord, rather than some other provider a
    * self-hosted install has been pointed at. The account actions, Profile and
-   * the platform lockup are only meaningful there.
+   * the Accord lockup are only meaningful there.
    */
-  const isNubiscoPlatform = computed(() => {
+  const isNubiscoAccord = computed(() => {
     const issuer = config.value?.issuer
     if (!issuer) return false
     try {
@@ -283,10 +283,10 @@ export function useAuth() {
     user,
     config,
     ready,
-    isNubiscoPlatform,
+    isNubiscoAccord,
     loadConfig,
     checkAuth,
-    startPlatformLogin,
+    startAccordLogin,
     resumeLastAccount,
     switchAccount,
     addAccount,

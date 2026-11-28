@@ -4,7 +4,7 @@
     <NbPanel class="login__panel">
       <img class="login__mark" src="/logo.svg" alt="" width="44" height="44" />
       <h1 class="type-heading-03">OpenBridge</h1>
-      <p class="login__note">Sign in via Nubisco Platform to manage this OpenBridge instance.</p>
+      <p class="login__note">Sign in with Accord to manage this OpenBridge instance.</p>
 
       <NbMessage v-if="error" variant="error">
         {{ error }}
@@ -13,7 +13,7 @@
 
       <NbButton variant="primary" :disabled="loading" @click="signIn">
         <span v-if="loading">Redirecting…</span>
-        <span v-else>Sign in via Nubisco Platform</span>
+        <span v-else>Sign in with Accord</span>
       </NbButton>
       <NbButton variant="tertiary" :disabled="loading" @click="pickAccount">Use a different account</NbButton>
     </NbPanel>
@@ -29,7 +29,7 @@ const AUTO_RESUME_KEY = 'openbridge_auto_resume_attempted'
 
 const route = useRoute()
 const router = useRouter()
-const { user, loadConfig, checkAuth, startPlatformLogin, resumeLastAccount, chooseAccount } = useAuth()
+const { user, loadConfig, checkAuth, startAccordLogin, resumeLastAccount, chooseAccount } = useAuth()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -40,7 +40,7 @@ async function signIn() {
   error.value = null
   try {
     const hint = typeof route.query.login_hint === 'string' ? route.query.login_hint : undefined
-    await startPlatformLogin(hint ? { loginHint: hint } : {})
+    await startAccordLogin(hint ? { loginHint: hint } : {})
   } catch (e) {
     loading.value = false
     error.value = e instanceof Error ? e.message : 'Unable to start sign-in.'
@@ -68,7 +68,7 @@ onMounted(async () => {
   }
 
   if (route.query.error === 'account_changed') {
-    error.value = 'Your platform account changed. Please sign in again.'
+    error.value = 'Your Accord account changed. Please sign in again.'
     return
   }
 
@@ -80,7 +80,7 @@ onMounted(async () => {
     // switching through the redirect flow instead of keeping the old user.
     if (loginHint && user.value && user.value.email.toLowerCase() !== loginHint.toLowerCase()) {
       loading.value = true
-      await startPlatformLogin({ loginHint })
+      await startAccordLogin({ loginHint })
       return
     }
     router.replace('/')
@@ -90,7 +90,7 @@ onMounted(async () => {
   // Launchpad launch: land already signed in as the account that was clicked.
   if (loginHint) {
     loading.value = true
-    await startPlatformLogin({ loginHint })
+    await startAccordLogin({ loginHint })
     return
   }
 

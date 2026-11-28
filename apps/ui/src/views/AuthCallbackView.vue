@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useAuth } from '@/composables/useAuth'
+import { EXPECTED_SUB_KEY, STATE_KEY, useAuth } from '@/composables/useAuth'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,21 +22,21 @@ const error = ref<string | null>(null)
 onMounted(async () => {
   const token = typeof route.query.token === 'string' ? route.query.token : ''
   const state = typeof route.query.state === 'string' ? route.query.state : ''
-  const platformError = typeof route.query.error === 'string' ? route.query.error : ''
-  const stored = sessionStorage.getItem('openbridge_platform_state')
-  sessionStorage.removeItem('openbridge_platform_state')
+  const accordError = typeof route.query.error === 'string' ? route.query.error : ''
+  const stored = sessionStorage.getItem(STATE_KEY)
+  sessionStorage.removeItem(STATE_KEY)
   // Set only for non-interactive renewals: the daemon must reject a token
   // whose subject differs from the session being renewed.
-  const expectedSub = sessionStorage.getItem('openbridge_platform_expected_sub')
-  sessionStorage.removeItem('openbridge_platform_expected_sub')
+  const expectedSub = sessionStorage.getItem(EXPECTED_SUB_KEY)
+  sessionStorage.removeItem(EXPECTED_SUB_KEY)
 
-  if (platformError) {
+  if (accordError) {
     error.value =
-      platformError === 'not_a_member'
+      accordError === 'not_a_member'
         ? 'Your account does not have access to this OpenBridge instance.'
-        : platformError === 'domain_not_allowed'
+        : accordError === 'domain_not_allowed'
           ? 'Your account is not eligible for this OpenBridge instance.'
-          : `Sign-in failed: ${platformError}`
+          : `Sign-in failed: ${accordError}`
     return
   }
 
@@ -46,12 +46,12 @@ onMounted(async () => {
   }
 
   if (!token) {
-    error.value = 'Platform did not return an OpenBridge access token.'
+    error.value = 'Accord did not return an OpenBridge access token.'
     return
   }
 
-  // Exchange the platform token for a local openbridge session cookie.
-  const res = await fetch('/auth/platform/callback', {
+  // Exchange the Accord token for a local openbridge session cookie.
+  const res = await fetch('/auth/accord/callback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -68,10 +68,12 @@ onMounted(async () => {
     }
     error.value =
       data?.error === 'invalid_token'
-        ? 'Your platform sign-in is no longer valid. Please try again.'
+        ? 'Your Accord sign-in is no longer valid. Please try again.'
         : data?.error === 'wrong_app'
           ? 'The sign-in was issued for a different application. Please try again.'
-          : 'Sign-in failed. Please try again.'
+          : data?.error === 'not_a_member'
+            ? 'Your account does not have access to this OpenBridge instance.'
+            : 'Sign-in failed. Please try again.'
     return
   }
 

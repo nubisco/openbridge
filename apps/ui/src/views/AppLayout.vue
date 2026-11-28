@@ -88,9 +88,9 @@
         show-theme
         :accounts="menuAccounts"
         :accounts-unknown="accountsUnknown"
-        :show-account-actions="auth.isNubiscoPlatform.value"
-        :show-profile="auth.isNubiscoPlatform.value"
-        :brand="auth.isNubiscoPlatform.value ? 'footer' : undefined"
+        :show-account-actions="auth.isNubiscoAccord.value"
+        :show-profile="auth.isNubiscoAccord.value"
+        :brand="auth.isNubiscoAccord.value ? 'footer' : undefined"
         @open="loadIdentities"
         @switch="onSwitchAccount"
         @switch-account="auth.chooseAccount()"
@@ -181,7 +181,7 @@ import { useRoute } from 'vue-router'
 import { useDaemonStore } from '@/stores/daemon'
 import { useInspectorStore } from '@/stores/inspector'
 import { useLayoutStore } from '@/stores/layout'
-import { useAuth, type PlatformIdentity } from '@/composables/useAuth'
+import { useAuth, type AccordIdentity } from '@/composables/useAuth'
 import PluginInspector from '@/components/PluginInspector.vue'
 import MarketplacePanel from '@/components/MarketplacePanel.vue'
 import DeviceInspector from '@/components/DeviceInspector.vue'
@@ -264,7 +264,7 @@ async function signOut() {
 }
 
 /**
- * The profile is the platform's, not ours.
+ * The profile is Accord's, not ours.
  *
  * Products do not build a profile page or an avatar upload: a person changes
  * both in one place, and every app picks the change up at the next sign-in.
@@ -276,11 +276,11 @@ function openProfile() {
 }
 
 // ─── Account menu (NbUserMenu) ──────────────────────────────────────────────
-// Identities load when the menu opens; when the platform can't expose them
+// Identities load when the menu opens; when Accord can't expose them
 // cross-origin the menu falls back to the redirect account chooser
 // (accountsUnknown). The current account is matched by our own session's
-// sub, never by the platform's active flag.
-const identities = ref<PlatformIdentity[]>([])
+// sub, never by Accord's active flag.
+const identities = ref<AccordIdentity[]>([])
 const accountsUnknown = ref(true)
 
 const menuAccounts = computed(() =>

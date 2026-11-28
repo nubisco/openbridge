@@ -258,6 +258,20 @@ export class NotificationStore {
     return this.unreadCount(userId)
   }
 
+  /**
+   * Deletes everything kept about one person: what they read and what they
+   * cleared. The rows stay, because they are about the house, not about them.
+   * Used when Accord no longer counts the person as a member (erasure among
+   * the reasons). Returns whether anything was deleted.
+   */
+  forgetUser(userId: string): boolean {
+    if (!(userId in this.state.readBy) && !(userId in this.state.clearedBy)) return false
+    delete this.state.readBy[userId]
+    delete this.state.clearedBy[userId]
+    this.save()
+    return true
+  }
+
   /** Told about every write, for live delivery to open tabs. */
   subscribe(listener: (event: NotificationEvent) => void): () => void {
     this.listeners.add(listener)

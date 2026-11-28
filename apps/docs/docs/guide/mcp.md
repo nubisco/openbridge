@@ -142,7 +142,11 @@ and approving a connection are refused when the request comes from a page that
 is not the bridge's own dashboard, so a website you visit cannot do it for you.
 
 This works with any sign-in setup, or none. MCP tokens are issued and checked
-by the bridge itself and do not depend on the platform sign-in.
+by the bridge itself and do not depend on Accord sign-in. When Accord sign-in
+checks membership (see [Signing in with Accord](/guide/installation#signing-in-with-accord)),
+a person Accord no longer counts as a member loses the tokens and connections
+they made. Tokens made on the host with `openbridge token create` belong to
+nobody and are kept.
 
 ## Tools
 

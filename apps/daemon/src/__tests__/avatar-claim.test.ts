@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { acceptPictureClaim } from '../auth.js'
 
-const ISSUER = 'https://platform.nubisco.io'
+const ISSUER = 'https://accord.nubisco.io'
 const GOOD = `${ISSUER}/api/avatars/3f9c0a1e5b7d4c2a8e6f1b0d9c3a7e52`
 
 describe('acceptPictureClaim', () => {
@@ -17,8 +17,8 @@ describe('acceptPictureClaim', () => {
     // The value becomes an <img src> on every page, so a foreign host would
     // have this app announce the viewer to whoever controls it.
     expect(acceptPictureClaim(ISSUER, 'https://evil.example/api/avatars/abc')).toBeUndefined()
-    expect(acceptPictureClaim(ISSUER, 'http://platform.nubisco.io/api/avatars/abc')).toBeUndefined()
-    expect(acceptPictureClaim(ISSUER, 'https://platform.nubisco.io.evil.example/api/avatars/abc')).toBeUndefined()
+    expect(acceptPictureClaim(ISSUER, 'http://accord.nubisco.io/api/avatars/abc')).toBeUndefined()
+    expect(acceptPictureClaim(ISSUER, 'https://accord.nubisco.io.evil.example/api/avatars/abc')).toBeUndefined()
   })
 
   it('refuses a path outside the avatar service', () => {
@@ -29,13 +29,13 @@ describe('acceptPictureClaim', () => {
 
   it('refuses credentials in the URL', () => {
     // No business in an image source, and a sign the value was not built by
-    // the platform.
-    expect(acceptPictureClaim(ISSUER, 'https://user:pw@platform.nubisco.io/api/avatars/abc')).toBeUndefined()
-    expect(acceptPictureClaim(ISSUER, 'https://user@platform.nubisco.io/api/avatars/abc')).toBeUndefined()
+    // Accord.
+    expect(acceptPictureClaim(ISSUER, 'https://user:pw@accord.nubisco.io/api/avatars/abc')).toBeUndefined()
+    expect(acceptPictureClaim(ISSUER, 'https://user@accord.nubisco.io/api/avatars/abc')).toBeUndefined()
   })
 
   it('treats an absent or empty claim as no avatar', () => {
-    // The platform omits the claim entirely for someone with no avatar, so
+    // Accord omits the claim entirely for someone with no avatar, so
     // absent means "no avatar" and must clear anything stored, never be read
     // as "unchanged".
     expect(acceptPictureClaim(ISSUER, undefined)).toBeUndefined()

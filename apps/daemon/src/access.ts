@@ -478,6 +478,27 @@ export class AccessStore {
       }))
   }
 
+  /**
+   * Ends everything one person holds: their personal tokens are deleted, their
+   * connections and unused sign-in codes revoked. Used when Accord no longer
+   * counts them as a member. Tokens made on the host (owner `local`) are not a
+   * person's and are never touched here. Returns how many were ended.
+   */
+  revokeOwner(ownerId: string): number {
+    const d0 = this.load()
+    const held =
+      d0.tokens.filter((t) => t.owner.id === ownerId).length +
+      d0.grants.filter((g) => g.owner.id === ownerId && !g.revokedAt).length +
+      d0.codes.filter((c) => c.owner.id === ownerId).length
+    if (held === 0 || ownerId === 'local') return 0
+    return this.mutate((d, now) => {
+      d.tokens = d.tokens.filter((t) => t.owner.id !== ownerId)
+      d.codes = d.codes.filter((c) => c.owner.id !== ownerId)
+      for (const g of d.grants) if (g.owner.id === ownerId && !g.revokedAt) g.revokedAt = iso(now)
+      return held
+    })
+  }
+
   /** Revokes every live grant of one client, including its refresh tokens. */
   revokeConnection(clientId: string): boolean {
     if (!this.load().grants.some((g) => g.clientId === clientId && !g.revokedAt)) return false

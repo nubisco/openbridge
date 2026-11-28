@@ -662,8 +662,8 @@ describe('OpenBridge Server API', () => {
     })
   })
 
-  describe('Platform Auth Callback (multi-account rules)', () => {
-    const ISSUER = 'https://platform.test'
+  describe('Accord sign-in callback (multi-account rules)', () => {
+    const ISSUER = 'https://accord.test'
     const KID = 'test-key'
     let keyPair: CryptoKeyPair
     let publicJwk: JsonWebKey & { kid: string; alg: string; use: string }
@@ -697,17 +697,29 @@ describe('OpenBridge Server API', () => {
       }
     }
 
-    async function withAuthServer(fn: (base: string) => Promise<void>) {
+    /** `member` answers Accord's members route; with it, the client credentials are set. */
+    async function withAuthServer(fn: (base: string) => Promise<void>, member?: () => Response) {
       writeConfig(baseConfig)
-      process.env.PLATFORM_ENABLED = 'true'
-      process.env.PLATFORM_ISSUER = ISSUER
-      process.env.PLATFORM_APP_ID = 'openbridge'
+      process.env.ACCORD_ENABLED = 'true'
+      process.env.ACCORD_ISSUER = ISSUER
+      process.env.ACCORD_APP_ID = 'openbridge'
+      if (member) {
+        process.env.ACCORD_CLIENT_ID = 'client-test'
+        process.env.ACCORD_CLIENT_SECRET = 'not-a-real-secret'
+      }
 
       const realFetch = globalThis.fetch
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-        if (String(input) === `${ISSUER}/.well-known/jwks.json`) {
+        const url = String(input)
+        if (url === `${ISSUER}/.well-known/jwks.json`) {
           return Promise.resolve(new Response(JSON.stringify({ keys: [publicJwk] }), { status: 200 }))
         }
+        if (member && url === `${ISSUER}/api/auth/token`) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ access_token: 'm2m', expires_in: 300 }), { status: 200 }),
+          )
+        }
+        if (member && url.startsWith(`${ISSUER}/api/m2m/members/`)) return Promise.resolve(member())
         return realFetch(input, init)
       })
 
@@ -720,15 +732,17 @@ describe('OpenBridge Server API', () => {
         await fn(BASE)
       } finally {
         fetchSpy.mockRestore()
-        delete process.env.PLATFORM_ENABLED
-        delete process.env.PLATFORM_ISSUER
-        delete process.env.PLATFORM_APP_ID
+        delete process.env.ACCORD_ENABLED
+        delete process.env.ACCORD_ISSUER
+        delete process.env.ACCORD_APP_ID
+        delete process.env.ACCORD_CLIENT_ID
+        delete process.env.ACCORD_CLIENT_SECRET
         await server.close()
       }
     }
 
-    async function postCallback(base: string, body: Record<string, unknown>) {
-      return fetch(`${base}/auth/platform/callback`, {
+    async function postCallback(base: string, body: Record<string, unknown>, route = '/auth/accord/callback') {
+      return fetch(`${base}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -742,6 +756,15 @@ describe('OpenBridge Server API', () => {
         expect(res.headers.get('set-cookie')).toContain('openbridge_session=')
         const data = await res.json()
         expect(data.user).toEqual({ id: 'u-jose', email: 'jose@nubisco.io' })
+      })
+    })
+
+    it('still answers on the route names from before Accord, for one release', async () => {
+      await withAuthServer(async (base) => {
+        const res = await postCallback(base, { token: await signJwt(baseClaims()) }, '/auth/platform/callback')
+        expect(res.status).toBe(200)
+        const config = await fetch(`${base}/auth/platform/config`)
+        expect((await config.json()).enabled).toBe(true)
       })
     })
 
@@ -768,6 +791,48 @@ describe('OpenBridge Server API', () => {
         expect(res.status).toBe(409)
         expect((await res.json()).error).toBe('subject_mismatch')
       })
+    })
+
+    it('refuses a person Accord no longer counts as a member, even with a fresh token', async () => {
+      await withAuthServer(
+        async (base) => {
+          const res = await postCallback(base, { token: await signJwt(baseClaims()) })
+          expect(res.status).toBe(403)
+          expect((await res.json()).error).toBe('not_a_member')
+          expect(res.headers.get('set-cookie')).toBeNull()
+        },
+        () => new Response(JSON.stringify({ error: 'not_a_member' }), { status: 404 }),
+      )
+    })
+
+    it('lets a person in on the token alone when Accord cannot be asked', async () => {
+      await withAuthServer(
+        async (base) => {
+          const res = await postCallback(base, { token: await signJwt(baseClaims()) })
+          expect(res.status).toBe(200)
+        },
+        () => new Response('bad gateway', { status: 502 }),
+      )
+    })
+
+    it('reads the old PLATFORM_* names when the new ones are not set', async () => {
+      const { loadAuthConfig } = await import('../auth.js')
+      process.env.PLATFORM_ENABLED = 'true'
+      process.env.PLATFORM_ISSUER = 'https://legacy.test/'
+      process.env.PLATFORM_APP_ID = 'legacy-app'
+      try {
+        const config = loadAuthConfig()
+        expect(config.enabled).toBe(true)
+        expect(config.issuer).toBe('https://legacy.test')
+        expect(config.appId).toBe('legacy-app')
+        process.env.ACCORD_ISSUER = 'https://accord.test'
+        expect(loadAuthConfig().issuer).toBe('https://accord.test')
+      } finally {
+        delete process.env.PLATFORM_ENABLED
+        delete process.env.PLATFORM_ISSUER
+        delete process.env.PLATFORM_APP_ID
+        delete process.env.ACCORD_ISSUER
+      }
     })
 
     it('accepts a renewal when the subject matches expected_sub', async () => {

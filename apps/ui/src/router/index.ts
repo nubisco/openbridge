@@ -41,8 +41,8 @@ export const router = createRouter({
   ],
 })
 
-// When platform auth is enabled, gate the application routes. When disabled
-// (default for OSS deployments without the platform integration), let
+// When Accord sign-in is enabled, gate the application routes. When disabled
+// (default for OSS deployments without Accord), let
 // everything through unchanged.
 let authChecked = false
 
@@ -53,7 +53,7 @@ router.beforeEach(async (to) => {
   if (!config.value) await loadConfig()
   if (!config.value?.enabled) return true
 
-  // The platform launchpad opens our launch URL with ?login_hint=<email>
+  // Accord's launchpad opens our launch URL with ?login_hint=<email>
   // appended. Forward it into the login flow so the user lands as the
   // account they clicked, even if a different account is signed in here.
   const loginHint = typeof to.query.login_hint === 'string' ? to.query.login_hint : ''

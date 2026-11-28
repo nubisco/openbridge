@@ -1,19 +1,34 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createHmac } from 'crypto'
+import { mkdtempSync } from 'fs'
 import { request } from 'http'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import websocket from '@fastify/websocket'
-import { normalizeRequestPath, registerAuthRoutes, requiresSession, type TAuthConfig } from '../auth.js'
+import {
+  issueSessionCookie,
+  normalizeRequestPath,
+  registerAuthRoutes,
+  requiresSession,
+  type TAuthConfig,
+  type TAuthControl,
+} from '../auth.js'
+import { SessionStore } from '../sessions.js'
 
 const SECRET = Buffer.from('auth-gate-test-secret-0123456789', 'utf8')
 
-function sessionCookie(): string {
-  const data = Buffer.from(
-    JSON.stringify({ userId: 'u1', email: 'u1@example.test', exp: Math.floor(Date.now() / 1000) + 600 }),
-    'utf8',
-  ).toString('base64url')
-  const sig = createHmac('sha256', SECRET).update(data).digest('base64url')
-  return `openbridge_session=${data}.${sig}`
+const CONFIG: TAuthConfig = {
+  enabled: true,
+  issuer: 'https://issuer.invalid',
+  authOrigin: 'https://issuer.invalid',
+  appId: null,
+  secret: SECRET,
+  sessions: new SessionStore(join(mkdtempSync(join(tmpdir(), 'ob-auth-gate-')), 'sessions.json')),
+}
+
+function sessionCookie(userId = 'u1'): string {
+  return `openbridge_session=${issueSessionCookie(CONFIG, userId, { email: `${userId}@example.test` })}`
 }
 
 /**
@@ -82,21 +97,15 @@ describe('requiresSession', () => {
   })
 })
 
-describe('platform auth gate on a running server', () => {
+describe('Accord sign-in gate on a running server', () => {
   let app: FastifyInstance
   let port = 0
+  let control: TAuthControl
 
   beforeAll(async () => {
     app = Fastify({ logger: false })
     await app.register(websocket)
-    const config: TAuthConfig = {
-      enabled: true,
-      issuer: 'https://issuer.invalid',
-      authOrigin: 'https://issuer.invalid',
-      appId: null,
-      secret: SECRET,
-    }
-    await registerAuthRoutes(app, config)
+    control = await registerAuthRoutes(app, CONFIG)
     app.get('/api/health', async () => ({ status: 'ok' }))
     app.get('/api/plugins', async () => ({ plugins: ['secret'] }))
     app.get('/ws/shell', { websocket: true }, (ws) => ws.send('shell-open'))
@@ -164,5 +173,55 @@ describe('platform auth gate on a running server', () => {
 
   it('upgrades a WebSocket with a session', async () => {
     expect(await upgrade('/ws/shell', sessionCookie())).toBe(101)
+  })
+
+  it('refuses a correctly signed cookie that names no recorded session', async () => {
+    // What every cookie issued before sessions were recorded looks like.
+    const data = Buffer.from(
+      JSON.stringify({ userId: 'u1', email: 'u1@example.test', exp: Math.floor(Date.now() / 1000) + 600 }),
+    ).toString('base64url')
+    const legacy = `openbridge_session=${data}.${createHmac('sha256', SECRET).update(data).digest('base64url')}`
+    expect((await app.inject({ method: 'GET', url: '/api/plugins', headers: { cookie: legacy } })).statusCode).toBe(401)
+  })
+
+  it('ends a session at sign-out, so the same cookie stops working', async () => {
+    const cookie = sessionCookie('u-out')
+    expect((await app.inject({ method: 'GET', url: '/auth/me', headers: { cookie } })).statusCode).toBe(200)
+    await app.inject({ method: 'POST', url: '/auth/logout', headers: { cookie } })
+    expect((await app.inject({ method: 'GET', url: '/auth/me', headers: { cookie } })).statusCode).toBe(401)
+  })
+
+  it("ends every session of one person and closes their open sockets, and nobody else's", async () => {
+    const mine = sessionCookie('u-gone')
+    const theirs = sessionCookie('u-stays')
+    // A real connection, held open, as a browser tab's shell would be.
+    const socket = await new Promise<import('net').Socket>((resolve, reject) => {
+      const req = request({
+        agent: false,
+        host: '127.0.0.1',
+        port,
+        path: '/ws/shell',
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Version': '13',
+          'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          Cookie: mine,
+        },
+      })
+      // Flowing, so the server's close reaches 'close' rather than waiting
+      // behind unread data.
+      req.on('upgrade', (_res, s) => resolve(s.resume()))
+      req.on('response', (res) => reject(new Error(`no upgrade: ${res.statusCode}`)))
+      req.on('error', reject)
+      req.end()
+    })
+    const closed = new Promise<void>((resolve) => socket.on('close', () => resolve()))
+
+    expect(control.endSessions('u-gone')).toBe(1)
+
+    await closed
+    expect((await app.inject({ method: 'GET', url: '/api/plugins', headers: { cookie: mine } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/api/plugins', headers: { cookie: theirs } })).statusCode).toBe(200)
   })
 })
