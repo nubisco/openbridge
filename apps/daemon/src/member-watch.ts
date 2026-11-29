@@ -15,7 +15,7 @@
 import type { MemberCheck } from './accord-members.js'
 
 export interface MemberWatchOptions {
-  /** The people with a live session. */
+  /** Everyone who holds access: live sessions, and MCP tokens, grants and codes. */
   activeUserIds: () => string[]
   checkMember: (userId: string) => Promise<MemberCheck>
   /** Ends access for someone Accord no longer counts as a member. */
@@ -64,5 +64,35 @@ export function startMemberWatch(options: MemberWatchOptions): MemberWatch {
   return {
     sweep,
     stop: () => clearInterval(timer),
+  }
+}
+
+export interface MemberGateOptions {
+  checkMember: (userId: string) => Promise<MemberCheck>
+  /** Ends access for someone Accord no longer counts as a member. */
+  onGone: (userId: string) => void
+  /** How long an answer is reused. A minute unless set. */
+  cacheMs?: number
+  clock?: () => number
+}
+
+/**
+ * Asks Accord whether a person may still use a token they present, reusing
+ * each answer for a short while so a busy MCP client does not ask on every
+ * call. `gone` ends their access at once and refuses. `unknown` lets them
+ * through, for the same reason sessions are kept when Accord is unreachable.
+ */
+export function memberGate(options: MemberGateOptions): (userId: string) => Promise<boolean> {
+  const cacheMs = options.cacheMs ?? 60_000
+  const clock = options.clock ?? Date.now
+  const answers = new Map<string, { allowed: boolean; at: number }>()
+  return async (userId) => {
+    const cached = answers.get(userId)
+    if (cached && clock() - cached.at < cacheMs) return cached.allowed
+    const check = await options.checkMember(userId)
+    const allowed = check.status !== 'gone'
+    if (!allowed) options.onGone(userId)
+    answers.set(userId, { allowed, at: clock() })
+    return allowed
   }
 }

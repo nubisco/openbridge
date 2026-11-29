@@ -162,6 +162,12 @@ export interface McpDeps {
   bridge: BridgeContext
   store: AccessStore
   bridgeName: () => string | null
+  /**
+   * Whether a person may still use what they hold, asked of Accord when
+   * membership checks are on (member-watch.ts). Absent means everyone may.
+   * Never asked about `local`, the owner of tokens made on the host.
+   */
+  ownerAllowed?: (ownerId: string) => Promise<boolean>
 }
 
 export async function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): Promise<void> {
@@ -187,6 +193,9 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): Pr
   app.post('/mcp', async (req, reply) => {
     const credential = credentialOf(req)
     if (!credential) return unauthorized(req, reply)
+    if (credential.owner.id !== 'local' && deps.ownerAllowed && !(await deps.ownerAllowed(credential.owner.id))) {
+      return unauthorized(req, reply)
+    }
     const ctx: McpContext = {
       bridge: deps.bridge,
       credential,

@@ -393,7 +393,7 @@ Before 2026-11-28 these were named `PLATFORM_ENABLED`, `PLATFORM_ISSUER`, `PLATF
 
 ### When someone loses access in Accord
 
-With the client id and secret set, the bridge asks Accord about each person at sign-in, and every five minutes for each person with an open session. When Accord answers that someone is not a member (removed from OpenBridge, deactivated, or erased), the bridge:
+With the client id and secret set, the bridge asks Accord about each person at sign-in, every five minutes for each person with an open session or an [MCP](/guide/mcp) token or connection, and when an MCP token or connection is used (reusing each answer for a minute). When Accord answers that someone is not a member (removed from OpenBridge, deactivated, or erased), the bridge:
 
 - refuses their sign-in, and ends their sessions, closing any open logs, metrics or shell,
 - revokes the [MCP](/guide/mcp) tokens and connections they made,

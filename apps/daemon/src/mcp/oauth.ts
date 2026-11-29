@@ -130,6 +130,8 @@ const LOCAL_OWNER: Owner = { id: 'local', email: null }
 export interface OauthDeps {
   store: AccessStore
   authConfig: TAuthConfig
+  /** As in McpDeps: whether a person may still use what they hold. */
+  ownerAllowed?: (ownerId: string) => Promise<boolean>
 }
 
 export async function registerOauthRoutes(app: FastifyInstance, deps: OauthDeps): Promise<void> {
@@ -291,6 +293,12 @@ export async function registerOauthRoutes(app: FastifyInstance, deps: OauthDeps)
     scope.post('/oauth/token', async (req, reply) => {
       const get = getter(req.body)
       const grant = get('grant_type')
+      // A code or refresh token is only as good as its owner's membership.
+      const owner = store.ownerOfTokenRequest(get)
+      if (owner && owner.id !== 'local' && deps.ownerAllowed && !(await deps.ownerAllowed(owner.id))) {
+        reply.header('Cache-Control', 'no-store')
+        return reply.status(400).send({ error: 'invalid_grant' })
+      }
       const out =
         grant === 'authorization_code'
           ? store.exchangeCode(get)
