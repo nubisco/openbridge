@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { createHmac } from 'crypto'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
 import type { DeviceHealth } from '@nubisco/openbridge-core'
@@ -23,7 +22,8 @@ import {
   type ObservedDevice,
 } from '../notifications.js'
 import { REAUTH_CLOSE_CODE, SOCKET_MAX_AGE_MS, registerNotificationRoutes } from '../notification-routes.js'
-import type { TAuthConfig } from '../auth.js'
+import { issueSessionCookie, type TAuthConfig } from '../auth.js'
+import { SessionStore } from '../sessions.js'
 
 const T0 = Date.parse('2026-11-05T12:00:00.000Z')
 
@@ -340,14 +340,17 @@ describe('clearing', () => {
 
 describe('routes', () => {
   const secret = Buffer.from('a-test-secret-of-enough-length')
-  const auth: TAuthConfig = { enabled: true, issuer: 'https://auth.test', authOrigin: null, appId: null, secret }
+  const auth: TAuthConfig = {
+    enabled: true,
+    issuer: 'https://auth.test',
+    authOrigin: null,
+    appId: null,
+    secret,
+    sessions: new SessionStore(join(mkdtempSync(join(tmpdir(), 'ob-notif-sessions-')), 'sessions.json')),
+  }
 
   function cookieFor(userId: string): string {
-    const data = Buffer.from(
-      JSON.stringify({ userId, email: `${userId}@x.test`, exp: Math.floor(Date.now() / 1000) + 600 }),
-    ).toString('base64url')
-    const sig = createHmac('sha256', secret).update(data).digest('base64url')
-    return `openbridge_session=${data}.${sig}`
+    return `openbridge_session=${issueSessionCookie(auth, userId, { email: `${userId}@x.test` })}`
   }
 
   async function app(authConfig: TAuthConfig | null) {

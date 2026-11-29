@@ -328,6 +328,7 @@ Everything lives under `~/.openbridge`, in the home directory of the user runnin
 | `plugins/homebridge/`         | Installed Homebridge plugins                                                             |
 | `metrics/`, `energy-history/` | Recorded device metrics                                                                  |
 | `session.key`                 | Secret for signing session cookies                                                       |
+| `sessions.json`               | Dashboard sessions, so one can end before its cookie expires (Accord sign-in only)       |
 | `install.json`                | The random id of this install, for the [install heartbeat](#anonymous-install-heartbeat) |
 
 The location follows the `HOME` environment variable, so running the daemon under a different `HOME` relocates all of it.
@@ -371,6 +372,40 @@ The change applies at once, no restart needed. Deleting `install.json` makes the
 | `OPENBRIDGE_MCP`            | `on` serves the [MCP endpoint](/guide/mcp) at `/mcp`, for Claude and other AI agents. Off by default.                                                                                                                      |
 | `OPENBRIDGE_PUBLIC_URL`     | The address clients use when the bridge is behind a proxy or tunnel, e.g. `https://bridge.example.com`. Used by the [MCP endpoint](/guide/mcp) for its sign-in addresses. Defaults to the address each request came in on. |
 | `TZ`                        | Timezone, mainly useful in Docker so log timestamps match your locale.                                                                                                                                                     |
+
+The `ACCORD_*` variables are for [signing in with Accord](#signing-in-with-accord) and do nothing unless `ACCORD_ENABLED` is set.
+
+## Signing in with Accord
+
+The dashboard is open to your network unless you turn sign-in on. Nubisco's own bridge signs people in with Accord, Nubisco's sign-in service. Accord is not offered to other households, so a home install normally leaves all of this unset.
+
+| Variable                      | Effect                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ACCORD_ENABLED`              | `true` turns sign-in on. Off by default.                                                          |
+| `ACCORD_ISSUER`               | Accord's issuer, the address its tokens name.                                                     |
+| `ACCORD_AUTH_ORIGIN`          | Where the browser signs in, and where the bridge asks about members. Defaults to the issuer.      |
+| `ACCORD_APP_ID`               | The app the tokens must be issued to. Defaults to `openbridge`.                                   |
+| `ACCORD_CLIENT_ID`            | The `openbridge` app's client id in Accord. With the secret, turns on the membership check below. |
+| `ACCORD_CLIENT_SECRET`        | Its client secret. Put it in the service's environment, never in `config.json` or a repository.   |
+| `ACCORD_MEMBER_CHECK_SECONDS` | How often each signed-in person is checked. 300 (five minutes) by default, 30 at the least.       |
+
+Before 2026-11-28 these were named `PLATFORM_ENABLED`, `PLATFORM_ISSUER`, `PLATFORM_AUTH_ORIGIN` and `PLATFORM_APP_ID`. The old names are still read when the new ones are not set, with a warning at startup, and stop working in a later release.
+
+### When someone loses access in Accord
+
+With the client id and secret set, the bridge asks Accord about each person at sign-in, and every five minutes for each person with an open session. When Accord answers that someone is not a member (removed from OpenBridge, deactivated, or erased), the bridge:
+
+- refuses their sign-in, and ends their sessions, closing any open logs, metrics or shell,
+- revokes the [MCP](/guide/mcp) tokens and connections they made,
+- deletes what they had read or cleared in the bell, the only thing the bridge keeps about a person.
+
+A change of name, address or picture in Accord reaches the dashboard at the next check.
+
+**When Accord cannot be reached, nothing changes.** Sessions stay open and the bridge asks again at the next check. The bridge runs a house, and a network blip must not lock its people out of the gate or the heating. The cost is that someone removed while Accord is unreachable keeps access until the bridge can ask again. A session lasts at most seven days in any case.
+
+Without the client id and secret, nobody is checked, and someone removed in Accord keeps their session until it expires (up to seven days). The daemon warns about this at startup.
+
+**Why the bridge asks instead of listening.** Nubisco's products learn about people from Accord through the Nubisco bus, and the rule is that they never poll. The bus only reaches services on Cloudflare, and a bridge runs in a home. Asking Accord is the exception, decided by Jose on 2026-11-28.
 
 ## Troubleshooting
 

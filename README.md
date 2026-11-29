@@ -207,6 +207,14 @@ Default config path: `~/.openbridge/config.json`
 
 See [Configuration Reference](apps/docs/docs/guide/config-reference.md) for all options.
 
+### Signing in with Accord
+
+The dashboard can require sign-in with Accord, Nubisco's sign-in service (`ACCORD_ENABLED`, `ACCORD_ISSUER` and the rest, in [Installation](apps/docs/docs/guide/installation.md#signing-in-with-accord)). With the `openbridge` app's client credentials (`ACCORD_CLIENT_ID`, `ACCORD_CLIENT_SECRET`), the bridge asks Accord about each person at sign-in and every five minutes, and ends access for anyone Accord no longer counts as a member.
+
+**The trade-off:** when Accord cannot be reached, the bridge keeps everyone's sessions and asks again at the next check. It runs a house, so a network blip must not lock its people out. Someone removed while Accord is unreachable keeps access until the bridge can ask again (and a session lasts at most seven days).
+
+Asking is an exception to Nubisco's rule that services hear about people through the Nubisco bus and never poll. The bus reaches only services on Cloudflare, and a bridge runs in a home. Decided by Jose on 2026-11-28.
+
 ---
 
 ## HTTP API

@@ -1,12 +1,12 @@
 /**
- * Optional Nubisco Platform authentication.
+ * Optional sign-in with Accord, Nubisco's sign-in service.
  *
- * Enabled when PLATFORM_ENABLED=true. Off by default so the OSS image
+ * Enabled when ACCORD_ENABLED=true. Off by default so the OSS image
  * stays fully usable without external auth. When enabled, this module:
  *
- *   - Verifies platform-issued JWTs via JWKS (no extra deps).
+ *   - Verifies Accord-issued JWTs via JWKS (no extra deps).
  *   - Issues a short-lived, HMAC-signed local session cookie so subsequent
- *     /api/* requests don't have to re-validate against the platform.
+ *     /api/* requests don't have to re-validate against Accord.
  *   - Adds a Fastify onRequest hook that requires a valid session for any
  *     /api/* or /ws/* route, except /api/health (so Docker healthcheck
  *     keeps working). /auth/* (the auth endpoints themselves) stays public.
@@ -14,11 +14,15 @@
  *     never the raw URL, see requiresSession().
  */
 
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { createHmac, randomBytes } from 'crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import os from 'os'
-import { PlatformClient, type TJwtClaims } from './platform-client.js'
+import type { Socket } from 'net'
+import { join } from 'path'
+import { AccordClient, type TJwtClaims } from './accord-client.js'
+import type { MemberCheck } from './accord-members.js'
+import { SessionStore } from './sessions.js'
 
 const COOKIE_NAME = 'openbridge_session'
 const SESSION_TTL_SEC = 7 * 24 * 60 * 60 // 7 days
@@ -34,14 +38,22 @@ export interface TAuthConfig {
   authOrigin: string | null
   appId: string | null
   secret: Buffer
+  /**
+   * The sessions that count. A cookie whose session id is not here is refused,
+   * which is how a session ends before its cookie expires. Null when sign-in
+   * is off.
+   */
+  sessions: SessionStore | null
 }
 
 interface TSessionPayload {
+  /** The session's id in the SessionStore. A cookie without one is refused. */
+  sid?: string
   userId: string
   email: string
-  /** Platform avatar URL, absent when the person has no avatar. */
+  /** Accord avatar URL, absent when the person has no avatar. */
   picture?: string
-  /** Display name from the platform, absent when it sent none. */
+  /** Display name from Accord, absent when it sent none. */
   name?: string
   exp: number
 }
@@ -55,10 +67,10 @@ interface TSessionPayload {
  * `/api/avatars/` means the only thing it can point at is the avatar service
  * the token came from. Credentials in the URL are refused outright: they have
  * no business in an image source and are a sign the value was built by
- * something other than the platform.
+ * something other than Accord.
  *
  * An absent or unusable claim returns undefined, which clears any stored value.
- * The platform omits `picture` entirely for someone with no avatar, so absent
+ * Accord omits `picture` entirely for someone with no avatar, so absent
  * means "no avatar" rather than "unchanged".
  */
 export function acceptPictureClaim(issuer: string | null, picture: unknown): string | undefined {
@@ -118,7 +130,7 @@ function loadOrCreateSecret(): Buffer {
 
 /**
  * The browser-facing origin: where sign-in, sign-out and the account switcher
- * go. PLATFORM_AUTH_ORIGIN when it is set, otherwise the issuer itself. Set it
+ * go. ACCORD_AUTH_ORIGIN when it is set, otherwise the issuer itself. Set it
  * like the issuer, in the install's environment (for Nubisco's own bridge,
  * https://auth.nubisco.io).
  */
@@ -128,19 +140,50 @@ export function resolveAuthOrigin(issuer: string | null, configured: string | un
   return issuer
 }
 
+/**
+ * The legacy names, from before Accord replaced Platform (2026-10-28). Read as
+ * a fallback for one release so an install that still sets them keeps
+ * working. Remove the fallback in the release after the one that adds it.
+ */
+const LEGACY_ENV: Record<string, string> = {
+  ACCORD_ENABLED: 'PLATFORM_ENABLED',
+  ACCORD_ISSUER: 'PLATFORM_ISSUER',
+  ACCORD_AUTH_ORIGIN: 'PLATFORM_AUTH_ORIGIN',
+  ACCORD_APP_ID: 'PLATFORM_APP_ID',
+}
+
+/**
+ * An ACCORD_* setting, or its legacy PLATFORM_* name when only that is set.
+ * The new name wins whenever it is present, even when it is empty.
+ */
+export function accordEnv(
+  name: keyof typeof LEGACY_ENV & string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (env[name] !== undefined) return env[name]
+  const legacy = LEGACY_ENV[name]
+  return legacy ? env[legacy] : undefined
+}
+
+/** The legacy PLATFORM_* names this environment still sets, for a warning at startup. */
+export function legacyAccordEnvInUse(env: NodeJS.ProcessEnv = process.env): string[] {
+  return Object.values(LEGACY_ENV).filter((legacy) => env[legacy] !== undefined)
+}
+
 export function loadAuthConfig(): TAuthConfig {
-  const flag = process.env.PLATFORM_ENABLED?.toLowerCase().trim()
+  const flag = accordEnv('ACCORD_ENABLED')?.toLowerCase().trim()
   const enabled = flag === 'true' || flag === '1' || flag === 'yes'
-  const issuer = process.env.PLATFORM_ISSUER?.replace(/\/$/, '') ?? null
+  const issuer = accordEnv('ACCORD_ISSUER')?.replace(/\/$/, '') ?? null
   return {
     enabled,
     issuer,
-    authOrigin: resolveAuthOrigin(issuer, process.env.PLATFORM_AUTH_ORIGIN),
+    authOrigin: resolveAuthOrigin(issuer, accordEnv('ACCORD_AUTH_ORIGIN')),
     // The UI asks Accord for tokens as `openbridge` unless told otherwise, so
     // the daemon expects the same. Never null: the app check below must not
     // have an "off" setting.
-    appId: process.env.PLATFORM_APP_ID?.trim() || 'openbridge',
+    appId: accordEnv('ACCORD_APP_ID')?.trim() || 'openbridge',
     secret: loadOrCreateSecret(),
+    sessions: enabled ? new SessionStore(join(getConfigDir(), 'sessions.json')) : null,
   }
 }
 
@@ -166,6 +209,41 @@ function verifySession(secret: Buffer, cookie: string): TSessionPayload | null {
   }
 }
 
+/**
+ * The live session behind a cookie: a valid signature, not expired, and still
+ * recorded. What Accord last said about the person (email, name, picture)
+ * comes from the record, so a change there shows without a new sign-in.
+ */
+function liveSession(config: TAuthConfig, cookie: string | null): TSessionPayload | null {
+  if (!cookie || !config.sessions) return null
+  const payload = verifySession(config.secret, cookie)
+  if (!payload?.sid) return null
+  const record = config.sessions.get(payload.sid)
+  if (!record || record.userId !== payload.userId) return null
+  return {
+    sid: record.id,
+    userId: record.userId,
+    email: record.email,
+    ...(record.name ? { name: record.name } : {}),
+    ...(record.picture ? { picture: record.picture } : {}),
+    exp: record.expiresAt,
+  }
+}
+
+/**
+ * Records a session and returns the signed cookie value that carries it.
+ * Exported for tests, which need a signed-in person without a sign-in.
+ */
+export function issueSessionCookie(
+  config: TAuthConfig,
+  userId: string,
+  profile: { email: string; name?: string; picture?: string },
+): string {
+  if (!config.sessions) throw new Error('sign-in is off')
+  const record = config.sessions.create(userId, profile, SESSION_TTL_SEC)
+  return signSession(config.secret, { sid: record.id, userId, ...profile, exp: record.expiresAt })
+}
+
 function getCookie(req: FastifyRequest, name: string): string | null {
   const header = req.headers.cookie ?? ''
   const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`))
@@ -178,8 +256,7 @@ function getCookie(req: FastifyRequest, name: string): string | null {
  */
 export function readSession(config: TAuthConfig, req: FastifyRequest): { userId: string; email: string } | null {
   if (!config.enabled || !config.issuer) return null
-  const cookie = getCookie(req, COOKIE_NAME)
-  const session = cookie ? verifySession(config.secret, cookie) : null
+  const session = liveSession(config, getCookie(req, COOKIE_NAME))
   return session ? { userId: session.userId, email: session.email } : null
 }
 
@@ -187,38 +264,82 @@ function isProductionLike(): boolean {
   return process.env.NODE_ENV === 'production'
 }
 
-export async function registerAuthRoutes(app: FastifyInstance, config: TAuthConfig): Promise<void> {
+export interface TAuthOptions {
+  /**
+   * Asks Accord whether a person is still a member. Absent when this install
+   * has no client credentials, and then nobody is checked.
+   */
+  checkMember?: (userId: string) => Promise<MemberCheck>
+  log?: (message: string) => void
+}
+
+export interface TAuthControl {
+  /**
+   * Ends every session of one person, now: the records go, and every
+   * connection that came in on one of them (sockets included) is closed.
+   * Returns how many sessions ended.
+   */
+  endSessions(userId: string): number
+}
+
+export async function registerAuthRoutes(
+  app: FastifyInstance,
+  config: TAuthConfig,
+  options: TAuthOptions = {},
+): Promise<TAuthControl> {
+  // The connections each session holds, so ending a session also closes its
+  // open sockets (logs, metrics, the shell). A socket's gate ran once, at the
+  // upgrade, and nothing would stop it otherwise.
+  const connections = new Map<string, Set<Socket>>()
+  const control: TAuthControl = {
+    endSessions(userId) {
+      const ids = config.sessions?.revokeUser(userId) ?? []
+      for (const id of ids) {
+        for (const socket of connections.get(id) ?? []) socket.destroy()
+        connections.delete(id)
+      }
+      return ids.length
+    },
+  }
+
   // Public config: always available so the UI can decide whether to
   // show a login screen or boot straight into the app.
-  app.get('/auth/platform/config', async () => ({
+  const publicConfig = async () => ({
     enabled: config.enabled,
     issuer: config.issuer,
     authOrigin: config.authOrigin,
     appId: config.appId,
-  }))
+  })
+  app.get('/auth/accord/config', publicConfig)
+  // The name before Accord replaced Platform. A tab still running the previous
+  // release's UI asks here, so it answers for one release, then goes.
+  app.get('/auth/platform/config', publicConfig)
 
   if (!config.enabled || !config.issuer) {
     // Auth disabled: no callback/me/logout, no pre-handler. Public app.
-    return
+    return control
   }
 
-  const platform = new PlatformClient({ issuer: config.issuer })
+  const accord = new AccordClient({ issuer: config.issuer })
 
-  app.post<{ Body: { token?: string; expected_sub?: string } }>('/auth/platform/callback', async (req, reply) => {
+  const callback = async (
+    req: FastifyRequest<{ Body: { token?: string; expected_sub?: string } }>,
+    reply: FastifyReply,
+  ) => {
     const token = req.body?.token
     if (!token) return reply.code(400).send({ error: 'token_required' })
 
     let claims: TJwtClaims
     try {
-      claims = await platform.verify(token)
+      claims = await accord.verify(token)
     } catch {
       return reply.code(401).send({ error: 'invalid_token' })
     }
 
     // Multi-account rule 1: only trust tokens issued to THIS app. A valid
-    // platform token minted for a different relying party must not open a
+    // Accord token minted for a different relying party must not open a
     // session here.
-    // It used to be skipped when PLATFORM_APP_ID was unset (the default) and
+    // It used to be skipped when the app id was unset (the default) and
     // for any token without an `app` claim, which let a token issued to any
     // other app sign someone in here.
     if (!issuedToApp(claims, config.appId)) {
@@ -234,33 +355,43 @@ export async function registerAuthRoutes(app: FastifyInstance, config: TAuthConf
       return reply.code(409).send({ error: 'subject_mismatch' })
     }
 
+    // A person Accord no longer counts as a member does not get in, even with a
+    // token issued a moment before. When Accord cannot be asked, the token
+    // decides alone, so a network blip does not lock anyone out of the house.
+    if (options.checkMember) {
+      const check = await options.checkMember(claims.sub)
+      if (check.status === 'gone') return reply.code(403).send({ error: 'not_a_member' })
+      if (check.status === 'unknown') options.log?.(`Accord membership check skipped at sign-in: ${check.reason}`)
+    }
+
     // Re-read at every sign-in, so a changed avatar is picked up and a removed
-    // one disappears. This session is the only user record OpenBridge keeps.
+    // one disappears. The session record is the only user record OpenBridge
+    // keeps, apart from what each person has read in the bell.
     const picture = acceptPictureClaim(config.issuer, claims.picture)
     const name = acceptNameClaim(claims.name)
-    const payload: TSessionPayload = {
-      userId: claims.sub,
+    const cookieValue = issueSessionCookie(config, claims.sub, {
       email: claims.email,
       ...(picture ? { picture } : {}),
       ...(name ? { name } : {}),
-      exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC,
-    }
-    const cookieValue = signSession(config.secret, payload)
+    })
     const parts = [`${COOKIE_NAME}=${cookieValue}`, 'HttpOnly', 'SameSite=Lax', 'Path=/', `Max-Age=${SESSION_TTL_SEC}`]
     if (isProductionLike()) parts.push('Secure')
     reply.header('Set-Cookie', parts.join('; '))
     return { ok: true, user: { id: claims.sub, email: claims.email, picture, name } }
-  })
+  }
+  app.post('/auth/accord/callback', callback)
+  // The name before Accord replaced Platform, for one release (see the config route).
+  app.post('/auth/platform/callback', callback)
 
   app.get('/auth/me', async (req, reply) => {
-    const cookie = getCookie(req, COOKIE_NAME)
-    if (!cookie) return reply.code(401).send({ error: 'unauthenticated' })
-    const session = verifySession(config.secret, cookie)
+    const session = liveSession(config, getCookie(req, COOKIE_NAME))
     if (!session) return reply.code(401).send({ error: 'unauthenticated' })
     return { user: { id: session.userId, email: session.email, picture: session.picture, name: session.name } }
   })
 
-  app.post('/auth/logout', async (_req, reply) => {
+  app.post('/auth/logout', async (req, reply) => {
+    const session = liveSession(config, getCookie(req, COOKIE_NAME))
+    if (session?.sid) config.sessions?.revoke(session.sid)
     const parts = [`${COOKIE_NAME}=`, 'HttpOnly', 'SameSite=Lax', 'Path=/', 'Max-Age=0']
     if (isProductionLike()) parts.push('Secure')
     reply.header('Set-Cookie', parts.join('; '))
@@ -272,12 +403,24 @@ export async function registerAuthRoutes(app: FastifyInstance, config: TAuthConf
   app.addHook('onRequest', async (req, reply) => {
     if (!requiresSession(req.routeOptions?.url, req.url)) return
 
-    const cookie = getCookie(req, COOKIE_NAME)
-    const session = cookie ? verifySession(config.secret, cookie) : null
-    if (!session) {
+    const session = liveSession(config, getCookie(req, COOKIE_NAME))
+    if (!session?.sid) {
       return reply.code(401).send({ error: 'unauthenticated' })
     }
+    const socket = req.raw.socket
+    let held = connections.get(session.sid)
+    if (!held) connections.set(session.sid, (held = new Set()))
+    if (!held.has(socket)) {
+      held.add(socket)
+      socket.once('close', () => {
+        const set = connections.get(session.sid!)
+        set?.delete(socket)
+        if (set?.size === 0) connections.delete(session.sid!)
+      })
+    }
   })
+
+  return control
 }
 
 const PUBLIC_PATHS = new Set(['/api/health'])

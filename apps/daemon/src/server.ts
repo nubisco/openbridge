@@ -17,7 +17,15 @@ import type { LogEntry } from '@nubisco/openbridge-logger'
 import type { HomebridgeAPI } from '@nubisco/openbridge-compatibility-homebridge'
 import { startMetrics, onMetrics, getHistory } from './metrics.js'
 import { energyBuckets, type EnergySample } from './energy-history.js'
-import { loadAuthConfig, registerAuthRoutes } from './auth.js'
+import {
+  acceptNameClaim,
+  acceptPictureClaim,
+  legacyAccordEnvInUse,
+  loadAuthConfig,
+  registerAuthRoutes,
+} from './auth.js'
+import { AccordMembers, accordMemberCredentials, memberCheckIntervalMs } from './accord-members.js'
+import { startMemberWatch } from './member-watch.js'
 import {
   controlDevice,
   deviceEvents as readDeviceEvents,
@@ -181,13 +189,33 @@ export async function createServer(
   // Other websites never reach the API or the sockets, signed in or not.
   registerOriginGuard(app)
 
-  // Optional: Nubisco Platform auth. No-op when PLATFORM_ENABLED is unset.
+  // Optional: sign-in with Accord. No-op when ACCORD_ENABLED is unset.
   const authConfig = loadAuthConfig()
-  await registerAuthRoutes(app, authConfig)
+  for (const legacy of legacyAccordEnvInUse()) {
+    log.warn(
+      `${legacy} is the old name of ${legacy.replace(/^PLATFORM_/, 'ACCORD_')}. Rename it: the old name stops working in a later release.`,
+    )
+  }
+  // With client credentials, the daemon asks Accord about each signed-in
+  // person at sign-in and every few minutes (accord-members.ts).
+  const memberCredentials = accordMemberCredentials()
+  const accordMembers =
+    authConfig.enabled && authConfig.authOrigin && memberCredentials
+      ? new AccordMembers({ origin: authConfig.authOrigin, ...memberCredentials })
+      : null
+  const authControl = await registerAuthRoutes(app, authConfig, {
+    ...(accordMembers ? { checkMember: (userId: string) => accordMembers.check(userId) } : {}),
+    log: (m) => log.warn(m),
+  })
   if (authConfig.enabled) {
     log.info(
-      `Platform auth enabled, issuer=${authConfig.issuer ?? 'unset'} authOrigin=${authConfig.authOrigin ?? 'unset'} appId=${authConfig.appId ?? 'unset'}`,
+      `Accord sign-in enabled, issuer=${authConfig.issuer ?? 'unset'} authOrigin=${authConfig.authOrigin ?? 'unset'} appId=${authConfig.appId ?? 'unset'} memberCheck=${accordMembers ? 'on' : 'off'}`,
     )
+    if (!accordMembers) {
+      log.warn(
+        'ACCORD_CLIENT_ID and ACCORD_CLIENT_SECRET are not set, so a person removed or deactivated in Accord keeps their session until it expires.',
+      )
+    }
   }
 
   // ─── Notifications (the bell) ─────────────────────────────────────────────
@@ -200,8 +228,10 @@ export async function createServer(
   // A second door onto the same functions, for AI agents. Off unless
   // OPENBRIDGE_MCP=on. On, it is token only, always, whether or not dashboard
   // sign-in is on. See mcp/index.ts.
+  // Created whether or not MCP is on, so a person who loses access also loses
+  // any token they made while it was.
+  const accessStore = new AccessStore(join(OPENBRIDGE_HOME, 'access.json'))
   if (isMcpEnabled(process.env.OPENBRIDGE_MCP)) {
-    const accessStore = new AccessStore(join(OPENBRIDGE_HOME, 'access.json'))
     await registerMcpRoutes(app, {
       bridge,
       store: accessStore,
@@ -225,6 +255,33 @@ export async function createServer(
         .status(404)
         .send({ error: 'The MCP endpoint is off on this bridge. Start OpenBridge with OPENBRIDGE_MCP=on.' }),
     )
+  }
+
+  // ─── Accord membership ────────────────────────────────────────────────────
+  if (accordMembers && authConfig.sessions) {
+    const sessions = authConfig.sessions
+    const watch = startMemberWatch({
+      activeUserIds: () => sessions.activeUserIds(),
+      checkMember: (userId) => accordMembers.check(userId),
+      onGone: (userId) => {
+        authControl.endSessions(userId)
+        accessStore.revokeOwner(userId)
+        notifications?.forgetUser(userId)
+      },
+      onMember: (userId, check) => {
+        if (!check.email) return
+        const name = acceptNameClaim(check.name)
+        const picture = acceptPictureClaim(authConfig.issuer, check.picture)
+        sessions.updateProfile(userId, {
+          email: check.email,
+          ...(name ? { name } : {}),
+          ...(picture ? { picture } : {}),
+        })
+      },
+      intervalMs: memberCheckIntervalMs(),
+      log: (m) => log.warn(m),
+    })
+    app.addHook('onClose', async () => watch.stop())
   }
 
   // Start live metrics collection

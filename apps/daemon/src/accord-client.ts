@@ -1,15 +1,15 @@
 /**
- * Inlined from @nubisco/platform-sdk/src/client.ts.
- * Copied directly to avoid pulling a private GitHub Packages dep into this
- * OSS image. Keep in sync with platform/shared/src/client.ts when the
- * platform SDK changes.
+ * Inlined token verification for Accord, Nubisco's sign-in service.
+ * Copied directly to avoid pulling a private dependency into this OSS image.
+ * Accord's own client is `@nubisco/accord-client` (accord/packages/client),
+ * so keep this in step with its verifier when Accord's tokens change.
  *
- * Verifies RS256 JWTs issued by the Nubisco Platform using the platform's
+ * Verifies RS256 JWTs issued by Accord using Accord's
  * /.well-known/jwks.json. No external dependency required: WebCrypto only.
  */
 
-export interface TPlatformClientOptions {
-  /** Base URL of the Nubisco Platform, e.g. https://platform.nubisco.io */
+export interface TAccordClientOptions {
+  /** Accord's issuer, e.g. https://accord.nubisco.io */
   issuer: string
   /** JWKS cache TTL in milliseconds. Defaults to 300 000 (5 min). */
   cacheTtlMs?: number
@@ -19,7 +19,7 @@ export interface TJwtClaims {
   sub: string
   email: string
   /**
-   * The platform's avatar URL. Absent, never null or empty, when the person
+   * Accord's avatar URL. Absent, never null or empty, when the person
    * has no avatar, so an absent claim means "no avatar" rather than "unchanged".
    */
   picture?: string
@@ -65,13 +65,13 @@ function base64urlToUtf8(input: string): string {
   return new TextDecoder().decode(new Uint8Array(base64urlDecode(input)))
 }
 
-export class PlatformClient {
+export class AccordClient {
   private readonly issuer: string
   private readonly cacheTtlMs: number
   private jwksCache: { keys: IJwkKey[]; fetchedAt: number } | null = null
   private importedKeys: Map<string, CryptoKey> = new Map()
 
-  constructor(options: TPlatformClientOptions) {
+  constructor(options: TAccordClientOptions) {
     this.issuer = options.issuer.replace(/\/$/, '')
     this.cacheTtlMs = options.cacheTtlMs ?? 300_000
   }
@@ -95,7 +95,7 @@ export class PlatformClient {
     const keys = await this.fetchJwks()
     const jwk = keys.find((k) => k.kid === kid)
     if (!jwk) {
-      // Force-refresh JWKS once on cache miss in case the platform rotated.
+      // Force-refresh JWKS once on cache miss in case Accord rotated its keys.
       this.jwksCache = null
       const refreshed = await this.fetchJwks()
       const retried = refreshed.find((k) => k.kid === kid)

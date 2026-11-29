@@ -296,6 +296,7 @@ describe('over HTTP', () => {
       authOrigin: null,
       appId: null,
       secret: Buffer.from('x'.repeat(32)),
+      sessions: null,
     }
     await registerMcpRoutes(app, { bridge, store, bridgeName: () => 'Home' })
     await registerOauthRoutes(app, { store, authConfig })
