@@ -1,3 +1,10 @@
+## [1.49.1](https://github.com/nubisco/openbridge/compare/v1.49.0...v1.49.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **auth:** check MCP token and connection holders against Accord too ([#69](https://github.com/nubisco/openbridge/issues/69)) ([a2f21a1](https://github.com/nubisco/openbridge/commit/a2f21a186ac64badcb8b1d27b74b42b358c94f32))
+
 # [1.49.0](https://github.com/nubisco/openbridge/compare/v1.48.0...v1.49.0) (2026-11-29)
 
 
