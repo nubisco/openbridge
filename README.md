@@ -209,7 +209,7 @@ See [Configuration Reference](apps/docs/docs/guide/config-reference.md) for all 
 
 ### Signing in with Accord
 
-The dashboard can require sign-in with Accord, Nubisco's sign-in service (`ACCORD_ENABLED`, `ACCORD_ISSUER` and the rest, in [Installation](apps/docs/docs/guide/installation.md#signing-in-with-accord)). With the `openbridge` app's client credentials (`ACCORD_CLIENT_ID`, `ACCORD_CLIENT_SECRET`), the bridge asks Accord about each person at sign-in and every five minutes, and ends access for anyone Accord no longer counts as a member.
+The dashboard can require sign-in with Accord, Nubisco's sign-in service (`ACCORD_ENABLED`, `ACCORD_ISSUER` and the rest, in [Installation](apps/docs/docs/guide/installation.md#signing-in-with-accord)). With the `openbridge` app's client credentials (`ACCORD_CLIENT_ID`, `ACCORD_CLIENT_SECRET`), the bridge asks Accord about each person at sign-in, every five minutes for everyone holding a session or an MCP token, and when an MCP token is used, and ends access for anyone Accord no longer counts as a member.
 
 **The trade-off:** when Accord cannot be reached, the bridge keeps everyone's sessions and asks again at the next check. It runs a house, so a network blip must not lock its people out. Someone removed while Accord is unreachable keeps access until the bridge can ask again (and a session lasts at most seven days).
 

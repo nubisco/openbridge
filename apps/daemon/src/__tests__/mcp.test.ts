@@ -12,6 +12,8 @@ import { registerOauthRoutes, sameOrigin } from '../mcp/oauth.js'
 import { clearReplays, type McpContext } from '../mcp/tools.js'
 import { DeviceSeries } from '../timeseries.js'
 import type { TAuthConfig } from '../auth.js'
+import { memberGate, startMemberWatch } from '../member-watch.js'
+import type { MemberCheck } from '../accord-members.js'
 
 let home: string
 
@@ -478,6 +480,141 @@ describe('over HTTP', () => {
       payload: `${params}&decision=approve`,
     })
     expect(res.headers.location).toMatch(/^\/oauth\/consent\?/)
+  })
+})
+
+describe('a person Accord no longer counts as a member', () => {
+  let app: FastifyInstance
+  let store: AccessStore
+  const gone = new Set<string>()
+  const check = vi.fn(
+    async (userId: string): Promise<MemberCheck> =>
+      gone.has(userId) ? { status: 'gone' } : { status: 'member', email: `${userId}@x.test` },
+  )
+
+  async function build() {
+    app = Fastify()
+    store = new AccessStore(join(home, 'access.json'))
+    const ownerAllowed = memberGate({ checkMember: check, onGone: (userId) => store.revokeOwner(userId), cacheMs: 0 })
+    await registerMcpRoutes(app, { bridge: makeBridge(), store, bridgeName: () => 'Home', ownerAllowed })
+    const authConfig: TAuthConfig = {
+      enabled: false,
+      issuer: null,
+      authOrigin: null,
+      appId: null,
+      secret: Buffer.from('x'.repeat(32)),
+      sessions: null,
+    }
+    await registerOauthRoutes(app, { store, authConfig, ownerAllowed })
+    await app.ready()
+  }
+
+  beforeEach(() => {
+    gone.clear()
+    check.mockClear()
+  })
+  afterEach(async () => app?.close())
+
+  /** A connector's grant for one person, as the consent screen would leave it. */
+  function grantFor(ownerId: string) {
+    const reg = store.registerClient({ redirect_uris: ['http://localhost:4000/cb'], client_name: 'Claude' })
+    if (!reg.ok) throw new Error('registration failed')
+    const verifier = 'v'.repeat(50)
+    const code = store.issueCode(
+      {
+        clientId: reg.id,
+        redirectUri: 'http://localhost:4000/cb',
+        codeChallenge: s256Challenge(verifier),
+        access: 'read',
+      },
+      { id: ownerId, email: `${ownerId}@x.test` },
+    )
+    const form = (o: Record<string, string>) => (k: string) => o[k] ?? ''
+    const out = store.exchangeCode(
+      form({ code, client_id: reg.id, redirect_uri: 'http://localhost:4000/cb', code_verifier: verifier }),
+    )
+    if (!out.ok) throw new Error('exchange failed')
+    return { clientId: reg.id, ...out.pair }
+  }
+
+  const rpc = (token: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: { host: 'bridge.local:8582', authorization: `Bearer ${token}` },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    })
+
+  const refresh = (refreshToken: string, clientId: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/oauth/token',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        client_id: clientId,
+      }).toString(),
+    })
+
+  it('cuts off someone holding only an MCP token, when they use it', async () => {
+    await build()
+    const { token } = store.createToken('Ana laptop', 'read', { id: 'u-ana', email: 'ana@x.test' })
+    expect((await rpc(token)).statusCode).toBe(200)
+
+    gone.add('u-ana')
+    expect((await rpc(token)).statusCode).toBe(401)
+    expect(store.verify(token)).toBeNull()
+  })
+
+  it('cuts off someone holding only a refresh grant, when the connector refreshes', async () => {
+    await build()
+    const pair = grantFor('u-ana')
+    gone.add('u-ana')
+
+    const res = await refresh(pair.refresh_token, pair.clientId)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toBe('invalid_grant')
+    expect(store.verify(pair.access_token)).toBeNull()
+    expect(store.ownerIds()).toEqual([])
+  })
+
+  it('finds both at the sweep, with no session and nothing presented', async () => {
+    await build()
+    const { token } = store.createToken('Ana laptop', 'read', { id: 'u-ana', email: 'ana@x.test' })
+    const pair = grantFor('u-ben')
+    const host = store.createToken('Host', 'read', { id: 'local', email: null })
+    const kept = store.createToken('Cy laptop', 'read', { id: 'u-cy', email: 'cy@x.test' })
+    gone.add('u-ana')
+    gone.add('u-ben')
+
+    const noSessions: string[] = []
+    const watch = startMemberWatch({
+      activeUserIds: () => [...new Set([...noSessions, ...store.ownerIds()])],
+      checkMember: check,
+      onGone: (userId) => store.revokeOwner(userId),
+      intervalMs: 300_000,
+    })
+    await watch.sweep()
+    watch.stop()
+
+    expect(check).not.toHaveBeenCalledWith('local')
+    expect(store.verify(token)).toBeNull()
+    expect(store.verify(pair.access_token)).toBeNull()
+    expect((await refresh(pair.refresh_token, pair.clientId)).statusCode).toBe(400)
+    expect(store.verify(host.token)).not.toBeNull()
+    expect(store.verify(kept.token)).not.toBeNull()
+  })
+
+  it('lets a member through, and asks again only once the cached answer is old', async () => {
+    let now = 0
+    const gate = memberGate({ checkMember: check, onGone: () => {}, cacheMs: 60_000, clock: () => now })
+    expect(await gate('u-ana')).toBe(true)
+    expect(await gate('u-ana')).toBe(true)
+    expect(check).toHaveBeenCalledTimes(1)
+    gone.add('u-ana')
+    now = 61_000
+    expect(await gate('u-ana')).toBe(false)
   })
 })
 

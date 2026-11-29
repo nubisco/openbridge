@@ -25,7 +25,7 @@ import {
   registerAuthRoutes,
 } from './auth.js'
 import { AccordMembers, accordMemberCredentials, memberCheckIntervalMs } from './accord-members.js'
-import { startMemberWatch } from './member-watch.js'
+import { memberGate, startMemberWatch } from './member-watch.js'
 import {
   controlDevice,
   deviceEvents as readDeviceEvents,
@@ -231,10 +231,22 @@ export async function createServer(
   // Created whether or not MCP is on, so a person who loses access also loses
   // any token they made while it was.
   const accessStore = new AccessStore(join(OPENBRIDGE_HOME, 'access.json'))
+
+  // What ends a person's access when Accord no longer counts them as a member,
+  // wherever that is found out: the sweep below, or a token they present.
+  const endAccess = (userId: string) => {
+    authControl.endSessions(userId)
+    accessStore.revokeOwner(userId)
+    notifications?.forgetUser(userId)
+  }
+  const ownerAllowed = accordMembers
+    ? memberGate({ checkMember: (userId) => accordMembers.check(userId), onGone: endAccess })
+    : undefined
   if (isMcpEnabled(process.env.OPENBRIDGE_MCP)) {
     await registerMcpRoutes(app, {
       bridge,
       store: accessStore,
+      ...(ownerAllowed ? { ownerAllowed } : {}),
       bridgeName: () => {
         try {
           return JSON.parse(readFileSync(join(OPENBRIDGE_HOME, 'config.json'), 'utf8'))?.bridge?.name ?? null
@@ -243,7 +255,7 @@ export async function createServer(
         }
       },
     })
-    await registerOauthRoutes(app, { store: accessStore, authConfig })
+    await registerOauthRoutes(app, { store: accessStore, authConfig, ...(ownerAllowed ? { ownerAllowed } : {}) })
     log.info('MCP endpoint enabled at /mcp')
   } else {
     // Settings asks, so it can say how to turn the endpoint on.
@@ -261,13 +273,11 @@ export async function createServer(
   if (accordMembers && authConfig.sessions) {
     const sessions = authConfig.sessions
     const watch = startMemberWatch({
-      activeUserIds: () => sessions.activeUserIds(),
+      // Everyone who holds something: a session, or an MCP token, grant or
+      // code without one. A connector keeps working with no browser open.
+      activeUserIds: () => [...new Set([...sessions.activeUserIds(), ...accessStore.ownerIds()])],
       checkMember: (userId) => accordMembers.check(userId),
-      onGone: (userId) => {
-        authControl.endSessions(userId)
-        accessStore.revokeOwner(userId)
-        notifications?.forgetUser(userId)
-      },
+      onGone: endAccess,
       onMember: (userId, check) => {
         if (!check.email) return
         const name = acceptNameClaim(check.name)

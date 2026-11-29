@@ -380,6 +380,44 @@ export class AccessStore {
     }
   }
 
+  /**
+   * Every person who holds something here: a personal token, a live grant or
+   * an unused code. Tokens made on the host (owner `local`) belong to nobody.
+   * The membership check asks Accord about each of them, sessions or not.
+   */
+  ownerIds(): string[] {
+    const d = this.load()
+    const now = Date.now()
+    const ids = new Set<string>()
+    for (const t of d.tokens) ids.add(t.owner.id)
+    for (const g of d.grants) if (!g.revokedAt && !past(g.refreshExpiresAt, now)) ids.add(g.owner.id)
+    for (const c of d.codes) if (!c.usedAt && !past(c.expiresAt, now)) ids.add(c.owner.id)
+    ids.delete('local')
+    return [...ids]
+  }
+
+  /**
+   * Whose code or refresh token a token request presents, without using it,
+   * so the caller can ask Accord about that person first. Null when it names
+   * nothing live, and then the exchange itself refuses.
+   */
+  ownerOfTokenRequest(get: (k: string) => string): Owner | null {
+    const d = this.load()
+    const now = Date.now()
+    const grantType = get('grant_type')
+    if (grantType === 'authorization_code') {
+      const hash = hashToken(get('code'))
+      const row = d.codes.find((c) => c.hash === hash && !c.usedAt && !past(c.expiresAt, now))
+      return row?.owner ?? null
+    }
+    if (grantType === 'refresh_token') {
+      const hash = hashToken(get('refresh_token'))
+      const row = d.grants.find((g) => g.refreshHash === hash && !g.revokedAt && !past(g.refreshExpiresAt, now))
+      return row?.owner ?? null
+    }
+    return null
+  }
+
   /** grant_type=authorization_code. Every check here fails open if omitted. */
   exchangeCode(get: (k: string) => string): TokenResult {
     const hash = hashToken(get('code'))
