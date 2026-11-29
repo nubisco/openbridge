@@ -1,3 +1,10 @@
+# [1.49.0](https://github.com/nubisco/openbridge/compare/v1.48.0...v1.49.0) (2026-11-29)
+
+
+### Features
+
+* **auth:** end access for people Accord no longer counts as members ([#68](https://github.com/nubisco/openbridge/issues/68)) ([c1a3422](https://github.com/nubisco/openbridge/commit/c1a3422765775e5d82053e7f03084ca0ad8fba73))
+
 # [1.48.0](https://github.com/nubisco/openbridge/compare/v1.47.0...v1.48.0) (2026-11-25)
 
 
