@@ -1,3 +1,10 @@
+## [1.49.2](https://github.com/nubisco/openbridge/compare/v1.49.1...v1.49.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **auth:** verify Accord tokens with @nubisco/accord-client ([#70](https://github.com/nubisco/openbridge/issues/70)) ([ebe9cc5](https://github.com/nubisco/openbridge/commit/ebe9cc5520f1bfb9e37d3f031861ac143c764ae6))
+
 ## [1.49.1](https://github.com/nubisco/openbridge/compare/v1.49.0...v1.49.1) (2026-11-29)
 
 
