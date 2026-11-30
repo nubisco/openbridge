@@ -4,7 +4,8 @@
  * Enabled when ACCORD_ENABLED=true. Off by default so the OSS image
  * stays fully usable without external auth. When enabled, this module:
  *
- *   - Verifies Accord-issued JWTs via JWKS (no extra deps).
+ *   - Verifies Accord-issued JWTs with @nubisco/accord-client, Accord's own
+ *     client (public on npm, MIT), plus the daemon's own checks below.
  *   - Issues a short-lived, HMAC-signed local session cookie so subsequent
  *     /api/* requests don't have to re-validate against Accord.
  *   - Adds a Fastify onRequest hook that requires a valid session for any
@@ -20,7 +21,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'f
 import os from 'os'
 import type { Socket } from 'net'
 import { join } from 'path'
-import { AccordClient, type TJwtClaims } from './accord-client.js'
+import { AccordTokenError, JwksVerifier, type AccordClaims } from '@nubisco/accord-client'
 import type { MemberCheck } from './accord-members.js'
 import { SessionStore } from './sessions.js'
 
@@ -320,7 +321,7 @@ export async function registerAuthRoutes(
     return control
   }
 
-  const accord = new AccordClient({ issuer: config.issuer })
+  const accord = createAccordVerifier(config.issuer, config.appId)
 
   const callback = async (
     req: FastifyRequest<{ Body: { token?: string; expected_sub?: string } }>,
@@ -329,22 +330,12 @@ export async function registerAuthRoutes(
     const token = req.body?.token
     if (!token) return reply.code(400).send({ error: 'token_required' })
 
-    let claims: TJwtClaims
-    try {
-      claims = await accord.verify(token)
-    } catch {
-      return reply.code(401).send({ error: 'invalid_token' })
-    }
-
-    // Multi-account rule 1: only trust tokens issued to THIS app. A valid
-    // Accord token minted for a different relying party must not open a
-    // session here.
-    // It used to be skipped when the app id was unset (the default) and
-    // for any token without an `app` claim, which let a token issued to any
-    // other app sign someone in here.
-    if (!issuedToApp(claims, config.appId)) {
-      return reply.code(401).send({ error: 'wrong_app' })
-    }
+    // Multi-account rule 1 is in checkAccordToken: only tokens issued to THIS
+    // app. A valid Accord token minted for a different relying party must not
+    // open a session here.
+    const verdict = await checkAccordToken(accord, token, config.appId)
+    if (!verdict.ok) return reply.code(401).send({ error: verdict.error })
+    const claims = verdict.claims
 
     // Multi-account rule 3: a silent renewal must come back as the same
     // subject. The UI passes expected_sub when it re-authenticates
@@ -491,4 +482,75 @@ export function issuedToApp(claims: { app?: string; aud?: string | string[] }, a
   if (claims.app !== undefined) return claims.app === appId
   const aud = claims.aud
   return Array.isArray(aud) ? aud.includes(appId) : aud === appId
+}
+
+/**
+ * Accord's token check, from @nubisco/accord-client: RS256 against the
+ * issuer's published key ring, the exact issuer, the audience, and the shape
+ * of a person's sign-in token (never a machine's, an agent's or an ID token).
+ * `issuer` is the configured one with its trailing slash already trimmed
+ * (loadAuthConfig), as the token's `iss` never has one.
+ */
+export function createAccordVerifier(issuer: string, appId: string | null): JwksVerifier {
+  return new JwksVerifier({
+    issuer,
+    app: appId ?? '',
+    jwksUri: `${issuer}/.well-known/jwks.json`,
+    // Looked up at each call, not captured, so a test can stand in for Accord.
+    fetch: (input, init) => fetch(input, init),
+    now: () => Date.now(),
+    // Only for `iat` and `nbf`, so a Pi whose clock runs a little behind
+    // Accord's still lets people in. `exp` gets no allowance (below).
+    clockSkewSec: 60,
+    jwksCacheTtlMs: 300_000,
+    jwksRefetchMinIntervalMs: 30_000,
+  })
+}
+
+export type TAccordVerdict = { ok: true; claims: AccordClaims } | { ok: false; error: 'invalid_token' | 'wrong_app' }
+
+/**
+ * The library's verdict, then the two checks the daemon made before it used
+ * the library, kept so no token it refused gets in:
+ *
+ *  - `exp` with no clock allowance. The library allows a minute.
+ *  - `issuedToApp`, where `app` decides when it is present. The library also
+ *    accepts a token whose `aud` names this app when `app` names another.
+ *
+ * Answers `wrong_app` for a token issued to another app and `invalid_token`
+ * for anything else, as before.
+ */
+export async function checkAccordToken(
+  verifier: JwksVerifier,
+  token: string,
+  appId: string | null,
+): Promise<TAccordVerdict> {
+  const nowSec = Math.floor(Date.now() / 1000)
+  let claims: AccordClaims
+  try {
+    claims = await verifier.verify(token)
+  } catch (error) {
+    // The audience is checked after the signature, the issuer and the expiry,
+    // so the payload is Accord's own here. An expired token is still
+    // `invalid_token`, whichever app it was for.
+    if (error instanceof AccordTokenError && error.code === 'wrong_audience') {
+      return { ok: false, error: expiresBy(token, nowSec) ? 'invalid_token' : 'wrong_app' }
+    }
+    return { ok: false, error: 'invalid_token' }
+  }
+  if (claims.exp < nowSec) return { ok: false, error: 'invalid_token' }
+  if (!issuedToApp(claims, appId)) return { ok: false, error: 'wrong_app' }
+  return { ok: true, claims }
+}
+
+/** Whether a token the library has already verified the signature of is past its `exp`. */
+function expiresBy(token: string, nowSec: number): boolean {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as {
+      exp?: unknown
+    }
+    return typeof payload.exp === 'number' && payload.exp < nowSec
+  } catch {
+    return true
+  }
 }

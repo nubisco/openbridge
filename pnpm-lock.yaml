@@ -96,6 +96,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.4
         version: 11.3.4
+      '@nubisco/accord-client':
+        specifier: 0.2.0
+        version: 0.2.0
       '@nubisco/bim':
         specifier: ^1.1.0
         version: 1.1.0
@@ -903,6 +906,10 @@ packages:
 
   '@monaco-editor/loader@1.7.0':
     resolution: {integrity: sha512-gIwR1HrJrrx+vfyOhYmCZ0/JcWqG5kbfG7+d3f/C1LXk2EvzAbHSg3MQ5lO2sMlo9izoAZ04shohfKLVT6crVA==}
+
+  '@nubisco/accord-client@0.2.0':
+    resolution: {integrity: sha512-3ZDaCgrnXMZrVgStPkkwnSO/s4hKaxk6n7OeIA47/1bCJpGAbtYHdwAZ7mBQStY9TYVj7qQ5ykx0PqFxQoovSA==}
+    engines: {node: '>=20'}
 
   '@nubisco/bim@1.1.0':
     resolution: {integrity: sha512-OeoNSXvHohMt6C+S76ZycbQynaneQF+nFZsJDMlXK7reXAPnJlGrLEL5oU13YZMJN2Q5/DoqAS+z9lmJ4h94AA==}
@@ -5071,6 +5078,8 @@ snapshots:
   '@monaco-editor/loader@1.7.0':
     dependencies:
       state-local: 1.0.7
+
+  '@nubisco/accord-client@0.2.0': {}
 
   '@nubisco/bim@1.1.0': {}
 

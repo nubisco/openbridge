@@ -677,20 +677,27 @@ describe('OpenBridge Server API', () => {
       publicJwk = { ...(await crypto.subtle.exportKey('jwk', keyPair.publicKey)), kid: KID, alg: 'RS256', use: 'sig' }
     })
 
-    async function signJwt(claims: Record<string, unknown>): Promise<string> {
+    async function signJwt(
+      claims: Record<string, unknown>,
+      header: Record<string, unknown> = { alg: 'RS256', kid: KID },
+      privateKey: CryptoKey = keyPair.privateKey,
+    ): Promise<string> {
       const enc = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString('base64url')
-      const signingInput = `${enc({ alg: 'RS256', kid: KID })}.${enc(claims)}`
-      const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', keyPair.privateKey, Buffer.from(signingInput))
+      const signingInput = `${enc(header)}.${enc(claims)}`
+      const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, Buffer.from(signingInput))
       return `${signingInput}.${Buffer.from(sig).toString('base64url')}`
     }
 
+    /** The shape Accord signs for an app's sign-in (accord src/identity/lib/app-token.ts). */
     function baseClaims(): Record<string, unknown> {
       const now = Math.floor(Date.now() / 1000)
       return {
         sub: 'u-jose',
         email: 'jose@nubisco.io',
         role: 'admin',
+        app_id: '6f1c2e0a-0000-4000-8000-000000000001',
         app: 'openbridge',
+        aud: 'openbridge',
         iss: ISSUER,
         iat: now,
         exp: now + 300,
@@ -698,10 +705,14 @@ describe('OpenBridge Server API', () => {
     }
 
     /** `member` answers Accord's members route; with it, the client credentials are set. */
-    async function withAuthServer(fn: (base: string) => Promise<void>, member?: () => Response) {
+    async function withAuthServer(
+      fn: (base: string) => Promise<void>,
+      member?: () => Response,
+      issuerEnv: string = ISSUER,
+    ) {
       writeConfig(baseConfig)
       process.env.ACCORD_ENABLED = 'true'
-      process.env.ACCORD_ISSUER = ISSUER
+      process.env.ACCORD_ISSUER = issuerEnv
       process.env.ACCORD_APP_ID = 'openbridge'
       if (member) {
         process.env.ACCORD_CLIENT_ID = 'client-test'
@@ -770,7 +781,7 @@ describe('OpenBridge Server API', () => {
 
     it('rejects a token that names no app at all', async () => {
       await withAuthServer(async (base) => {
-        const { app: _app, ...claims } = baseClaims()
+        const { app: _app, aud: _aud, ...claims } = baseClaims()
         const res = await postCallback(base, { token: await signJwt(claims) })
         expect(res.status).toBe(401)
         expect((await res.json()).error).toBe('wrong_app')
@@ -779,7 +790,9 @@ describe('OpenBridge Server API', () => {
 
     it('rejects a token issued to a different app', async () => {
       await withAuthServer(async (base) => {
-        const res = await postCallback(base, { token: await signJwt({ ...baseClaims(), app: 'analytics' }) })
+        const res = await postCallback(base, {
+          token: await signJwt({ ...baseClaims(), app: 'analytics', aud: 'analytics' }),
+        })
         expect(res.status).toBe(401)
         expect((await res.json()).error).toBe('wrong_app')
       })
@@ -839,6 +852,143 @@ describe('OpenBridge Server API', () => {
       await withAuthServer(async (base) => {
         const res = await postCallback(base, { token: await signJwt(baseClaims()), expected_sub: 'u-jose' })
         expect(res.status).toBe(200)
+      })
+    })
+
+    // The same tokens are let in and turned away, with the same answers, as by
+    // the verifier OpenBridge used to carry a copy of (apps/daemon/src/accord-client.ts
+    // before 2026-11-30). Every row passed against that copy before it was
+    // replaced by @nubisco/accord-client, and passes against the library now.
+    describe('the same tokens as before the shared library', () => {
+      const now = () => Math.floor(Date.now() / 1000)
+      type TCase = [name: string, token: () => Promise<string>, status: number, error?: string]
+      const cases: TCase[] = [
+        ['a sign-in token for openbridge', () => signJwt(baseClaims()), 200],
+        ['one that names the app in `app` only', () => signJwt({ ...baseClaims(), aud: undefined }), 200],
+        [
+          'one whose `aud` is a list that names openbridge',
+          () => signJwt({ ...baseClaims(), aud: ['x', 'openbridge'] }),
+          200,
+        ],
+        [
+          'one whose `app` is openbridge, whatever `aud` says',
+          () => signJwt({ ...baseClaims(), aud: 'analytics' }),
+          200,
+        ],
+        ['one issued a little ahead of this clock', () => signJwt({ ...baseClaims(), iat: now() + 30 }), 200],
+        ['one about to expire', () => signJwt({ ...baseClaims(), exp: now() + 2 }), 200],
+        [
+          'one for another app',
+          () => signJwt({ ...baseClaims(), app: 'analytics', aud: 'analytics' }),
+          401,
+          'wrong_app',
+        ],
+        [
+          'one whose `app` is another app, even when `aud` names openbridge',
+          () => signJwt({ ...baseClaims(), app: 'analytics', aud: 'openbridge' }),
+          401,
+          'wrong_app',
+        ],
+        ['one that names no app', () => signJwt({ ...baseClaims(), app: undefined, aud: undefined }), 401, 'wrong_app'],
+        ['one that expired seconds ago', () => signJwt({ ...baseClaims(), exp: now() - 10 }), 401, 'invalid_token'],
+        [
+          'one for another app that expired seconds ago',
+          () => signJwt({ ...baseClaims(), app: 'analytics', aud: 'analytics', exp: now() - 10 }),
+          401,
+          'invalid_token',
+        ],
+        ['one that expired hours ago', () => signJwt({ ...baseClaims(), exp: now() - 7200 }), 401, 'invalid_token'],
+        ['one from another issuer', () => signJwt({ ...baseClaims(), iss: 'https://evil.test' }), 401, 'invalid_token'],
+        [
+          'one whose issuer has a trailing slash',
+          () => signJwt({ ...baseClaims(), iss: `${ISSUER}/` }),
+          401,
+          'invalid_token',
+        ],
+        [
+          'one signed by a key Accord does not publish, under its kid',
+          async () => {
+            const other = (await crypto.subtle.generateKey(
+              {
+                name: 'RSASSA-PKCS1-v1_5',
+                modulusLength: 2048,
+                publicExponent: new Uint8Array([1, 0, 1]),
+                hash: 'SHA-256',
+              },
+              true,
+              ['sign', 'verify'],
+            )) as CryptoKeyPair
+            return signJwt(baseClaims(), { alg: 'RS256', kid: KID }, other.privateKey)
+          },
+          401,
+          'invalid_token',
+        ],
+        [
+          'one with a kid Accord does not publish',
+          () => signJwt(baseClaims(), { alg: 'RS256', kid: 'other' }),
+          401,
+          'invalid_token',
+        ],
+        ['one with no kid', () => signJwt(baseClaims(), { alg: 'RS256' }), 401, 'invalid_token'],
+        ['one that asks for HS256', () => signJwt(baseClaims(), { alg: 'HS256', kid: KID }), 401, 'invalid_token'],
+        [
+          'one that asks for no algorithm',
+          () => signJwt(baseClaims(), { alg: 'none', kid: KID }),
+          401,
+          'invalid_token',
+        ],
+        [
+          'one whose payload was changed after signing',
+          async () => {
+            const [h, , sig] = (await signJwt(baseClaims())).split('.')
+            const forged = Buffer.from(JSON.stringify({ ...baseClaims(), sub: 'u-someone-else' })).toString('base64url')
+            return `${h}.${forged}.${sig}`
+          },
+          401,
+          'invalid_token',
+        ],
+        ['something that is not a JWT', async () => 'not-a-jwt', 401, 'invalid_token'],
+      ]
+
+      it.each(cases)('%s', async (_name, token, status, error) => {
+        await withAuthServer(async (base) => {
+          const res = await postCallback(base, { token: await token() })
+          expect(res.status).toBe(status)
+          if (error) expect((await res.json()).error).toBe(error)
+        })
+      })
+
+      // Tokens Accord never signs for a sign-in, which the copy let through and
+      // the library turns away: a machine's or an agent's token, an ID token,
+      // and tokens missing a claim every sign-in token carries.
+      const refusedNow: [name: string, claims: () => Record<string, unknown>][] = [
+        ['a machine token for openbridge', () => ({ ...baseClaims(), gty: 'client_credentials', token_use: 'access' })],
+        ['a token an agent holds for someone', () => ({ ...baseClaims(), act: { sub: 'agent' } })],
+        ['an ID token', () => ({ ...baseClaims(), nonce: 'n', auth_time: now() })],
+        ['a token with no app_id', () => ({ ...baseClaims(), app_id: undefined })],
+        ['a token that names openbridge in `aud` only', () => ({ ...baseClaims(), app: undefined })],
+        ['a token with no subject', () => ({ ...baseClaims(), sub: undefined })],
+        ['a token with no expiry', () => ({ ...baseClaims(), exp: undefined })],
+        ['a token issued minutes ahead of this clock', () => ({ ...baseClaims(), iat: now() + 600 })],
+      ]
+
+      it.each(refusedNow)('turns away %s, which the copied verifier let in', async (_name, claims) => {
+        await withAuthServer(async (base) => {
+          const res = await postCallback(base, { token: await signJwt(claims()) })
+          expect(res.status).toBe(401)
+          expect((await res.json()).error).toBe('invalid_token')
+        })
+      })
+
+      it('still trims a trailing slash from the configured issuer', async () => {
+        await withAuthServer(
+          async (base) => {
+            const res = await postCallback(base, { token: await signJwt(baseClaims()) })
+            expect(res.status).toBe(200)
+          },
+          undefined,
+          `${ISSUER}/`,
+        )
       })
     })
   })
