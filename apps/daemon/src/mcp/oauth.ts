@@ -18,6 +18,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { SCOPES, type Access, type AccessStore, type Owner } from '../access.js'
 import { readSession, type TAuthConfig } from '../auth.js'
+import { isOwnHost } from '../origin-guard.js'
 import { publicOrigin } from './index.js'
 
 const AUTHORIZE_FIELDS = [
@@ -260,6 +261,11 @@ export async function registerOauthRoutes(app: FastifyInstance, deps: OauthDeps)
     /** The decision, a real form post so the browser follows the redirect back to the client. */
     scope.post('/oauth/authorize', async (req, reply: FastifyReply) => {
       if (!sameOrigin(req)) return reply.status(403).type('text/plain').send('Approve from the OpenBridge dashboard')
+      // Without sign-in, a site that pointed its own name at the bridge (DNS
+      // rebinding) is same-origin to the browser. Host still reads its name.
+      if (!signInOn && !isOwnHost(req)) {
+        return reply.status(403).type('text/plain').send('Approve from the OpenBridge dashboard, at its own address')
+      }
       const get = getter(req.body)
       const check = validateAuthorize(store, get)
       if (!check.ok) {
