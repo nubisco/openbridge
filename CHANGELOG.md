@@ -1,3 +1,10 @@
+## [1.49.3](https://github.com/nubisco/openbridge/compare/v1.49.2...v1.49.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **security:** the origin guard no longer trusts X-Forwarded-Host, and refuses DNS rebinding ([#73](https://github.com/nubisco/openbridge/issues/73)) ([119f5dd](https://github.com/nubisco/openbridge/commit/119f5dd5b0e02cd1fe88a7e07caff3ba50da806f))
+
 ## [1.49.2](https://github.com/nubisco/openbridge/compare/v1.49.1...v1.49.2) (2026-11-30)
 
 
