@@ -13,8 +13,20 @@
  * Left alone: requests with no `Origin` (curl, scripts on the bridge, a
  * same-site navigation), which the session gate governs, and the paths that
  * exist to be called from elsewhere (`/mcp`, OAuth and discovery, sign-in).
+ *
+ * A second check covers DNS rebinding, where a site points its own name at
+ * the bridge's address after its page has loaded. The browser then treats the
+ * bridge as that site, so the page's requests look same-site, and most carry
+ * no `Origin` at all. What gives them away is `Host`, which still reads the
+ * site's name. Without sign-in, a guarded request is therefore answered only
+ * when `Host` is an address a home network gives a machine, or the one in
+ * OPENBRIDGE_PUBLIC_URL. With sign-in on the check is not needed: the
+ * session cookie belongs to the bridge's real address and never travels to
+ * another name.
  */
 
+import { isIP } from 'node:net'
+import { hostname } from 'node:os'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requiresSession } from './auth.js'
 
@@ -59,13 +71,61 @@ export function isOwnOrigin(req: FastifyRequest): boolean {
   return hosts.some((host) => host !== undefined && host === originHost)
 }
 
+/** Names no public site can hold, so no site can point one at the bridge. */
+const LOCAL_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home.arpa']
+
+/**
+ * Whether a `Host` header names this machine the way a home network does: an
+ * IP address, `localhost`, the machine's own name, a name with no dot, or a
+ * name under a suffix kept for private networks. A site on the internet can
+ * make none of these resolve to the bridge under its own origin.
+ */
+export function isLocalHost(host: string | undefined): boolean {
+  if (!host) return false
+  let name: string
+  try {
+    name = new URL(`http://${host}`).hostname.toLowerCase().replace(/\.$/, '')
+  } catch {
+    return false
+  }
+  if (!name) return false
+  if (isIP(name.replace(/^\[|\]$/g, '')) !== 0) return true
+  if (name === 'localhost' || name === hostname().toLowerCase()) return true
+  if (!name.includes('.')) return true
+  return LOCAL_SUFFIXES.some((suffix) => name.endsWith(suffix))
+}
+
+/** Whether the request was addressed to this bridge and not to another site's name. */
+export function isOwnHost(req: FastifyRequest): boolean {
+  const host = firstHeader(req.headers.host)
+  if (isLocalHost(host)) return true
+  return host !== undefined && host === publicHost()
+}
+
+export interface OriginGuardOptions {
+  /**
+   * Whether sign-in gates the API. When it does, the `Host` check is skipped:
+   * a session is what a rebound page cannot have.
+   */
+  signIn?: boolean
+}
+
 /** Refuses `/api` and `/ws` requests from another site's page, with 403. */
-export function registerOriginGuard(app: FastifyInstance): void {
+export function registerOriginGuard(app: FastifyInstance, options: OriginGuardOptions = {}): void {
   app.addHook('onRequest', async (req, reply) => {
     // The same paths the session gate covers, so no spelling of one slips past.
     if (!requiresSession(req.routeOptions?.url, req.url)) return
-    if (isOwnOrigin(req)) return
-    req.log.warn(`Refused ${req.method} ${req.url} from origin ${String(req.headers.origin)}`)
-    return reply.code(403).send({ error: 'origin not allowed' })
+    if (!isOwnOrigin(req)) {
+      req.log.warn(`Refused ${req.method} ${req.url} from origin ${String(req.headers.origin)}`)
+      return reply.code(403).send({ error: 'origin not allowed' })
+    }
+    if (options.signIn || isOwnHost(req)) return
+    req.log.warn(
+      `Refused ${req.method} ${req.url} addressed to host ${String(req.headers.host)}. Set OPENBRIDGE_PUBLIC_URL if this is the bridge's address.`,
+    )
+    return reply.code(403).send({
+      error: 'host not allowed',
+      hint: 'Set OPENBRIDGE_PUBLIC_URL to the address this bridge is reached at.',
+    })
   })
 }

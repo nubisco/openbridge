@@ -186,11 +186,13 @@ export async function createServer(
   })
   await app.register(websocket)
 
-  // Other websites never reach the API or the sockets, signed in or not.
-  registerOriginGuard(app)
-
   // Optional: sign-in with Accord. No-op when ACCORD_ENABLED is unset.
   const authConfig = loadAuthConfig()
+
+  // Other websites never reach the API or the sockets, signed in or not.
+  // Registered before the sign-in routes so it runs first.
+  registerOriginGuard(app, { signIn: authConfig.enabled && Boolean(authConfig.issuer) })
+
   for (const legacy of legacyAccordEnvInUse()) {
     log.warn(
       `${legacy} is the old name of ${legacy.replace(/^PLATFORM_/, 'ACCORD_')}. Rename it: the old name stops working in a later release.`,

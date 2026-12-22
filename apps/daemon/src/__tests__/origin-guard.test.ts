@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { registerOriginGuard } from '../origin-guard.js'
+import { hostname } from 'node:os'
+import { isLocalHost, registerOriginGuard } from '../origin-guard.js'
 
 describe('origin guard', () => {
   let app: FastifyInstance
@@ -86,5 +87,89 @@ describe('origin guard', () => {
     expect((await call('GET', '/oauth/token', evil)).statusCode).toBe(200)
     expect((await call('GET', '/api/health', evil)).statusCode).toBe(200)
     expect((await call('GET', '/', evil)).statusCode).toBe(200)
+  })
+})
+
+describe('origin guard against DNS rebinding', () => {
+  const build = async (signIn: boolean): Promise<FastifyInstance> => {
+    const app = Fastify()
+    registerOriginGuard(app, { signIn })
+    for (const url of ['/api/config', '/api/health', '/mcp', '/']) app.get(url, async () => ({ ok: true }))
+    app.post('/api/config', async () => ({ saved: true }))
+    await app.ready()
+    return app
+  }
+  afterEach(() => {
+    delete process.env.OPENBRIDGE_PUBLIC_URL
+  })
+
+  it('refuses a rebound page, whose requests are same-site and mostly carry no Origin', async () => {
+    const app = await build(false)
+    const read = await app.inject({ method: 'GET', url: '/api/config', headers: { host: 'evil.example:8582' } })
+    expect(read.statusCode).toBe(403)
+    expect(read.json().error).toBe('host not allowed')
+    const write = await app.inject({
+      method: 'POST',
+      url: '/api/config',
+      headers: { host: 'evil.example:8582', origin: 'http://evil.example:8582' },
+    })
+    expect(write.statusCode).toBe(403)
+    await app.close()
+  })
+
+  it('answers at the addresses a home network gives the bridge', async () => {
+    const app = await build(false)
+    const hosts = ['192.168.1.98:8582', '127.0.0.1:8582', '[::1]:8582', 'localhost:8582', 'nubipi:8582', 'bridge.local']
+    for (const host of [...hosts, hostname()]) {
+      const res = await app.inject({ method: 'GET', url: '/api/config', headers: { host } })
+      expect(res.statusCode, host).toBe(200)
+    }
+    await app.close()
+  })
+
+  it('answers at the address in OPENBRIDGE_PUBLIC_URL and at no other public name', async () => {
+    process.env.OPENBRIDGE_PUBLIC_URL = 'https://bridge.example.com'
+    const app = await build(false)
+    const own = { host: 'bridge.example.com', origin: 'https://bridge.example.com' }
+    expect((await app.inject({ method: 'POST', url: '/api/config', headers: own })).statusCode).toBe(200)
+    const other = await app.inject({ method: 'GET', url: '/api/config', headers: { host: 'evil.example' } })
+    expect(other.statusCode).toBe(403)
+    await app.close()
+  })
+
+  it('leaves the paths meant for other sites alone', async () => {
+    const app = await build(false)
+    for (const url of ['/api/health', '/mcp', '/']) {
+      const res = await app.inject({ method: 'GET', url, headers: { host: 'bridge.example.com' } })
+      expect(res.statusCode, url).toBe(200)
+    }
+    await app.close()
+  })
+
+  it('does not check the host when sign-in gates the API, and still refuses another origin', async () => {
+    const app = await build(true)
+    const own = { host: 'bridge.example.com', origin: 'https://bridge.example.com' }
+    expect((await app.inject({ method: 'GET', url: '/api/config', headers: own })).statusCode).toBe(200)
+    const evil = { host: 'bridge.example.com', origin: 'https://evil.example' }
+    expect((await app.inject({ method: 'GET', url: '/api/config', headers: evil })).statusCode).toBe(403)
+    await app.close()
+  })
+
+  it('tells a home network name from a public one', () => {
+    for (const host of [
+      '10.0.0.5',
+      '[fe80::1]:8582',
+      'LOCALHOST',
+      'pi.lan',
+      'pi.home.arpa',
+      'pi.internal',
+      'pi.local.',
+    ]) {
+      expect(isLocalHost(host), host).toBe(true)
+    }
+    for (const host of ['evil.example', 'local.evil.example', '192.168.1.98.evil.example', 'evil.example:8582', '']) {
+      expect(isLocalHost(host), host).toBe(false)
+    }
+    expect(isLocalHost(undefined)).toBe(false)
   })
 })

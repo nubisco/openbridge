@@ -8,6 +8,8 @@ All REST responses are JSON unless noted. All request bodies must be `Content-Ty
 
 **Other websites are refused.** Every `/api` and `/ws` request that a browser marks with an `Origin` other than the bridge's own address is answered `403` (`{ "error": "origin not allowed" }`), whether or not sign-in is on. The bridge's own address is the `Host` the request was sent to, or the one in `OPENBRIDGE_PUBLIC_URL`. Set that variable when a proxy or tunnel in front of the bridge rewrites `Host`. `X-Forwarded-Host` is not trusted, because a page on any site can set it. Requests with no `Origin` (curl, scripts, the CLI) are not affected, nor are `/api/health`, `/mcp` and the OAuth and discovery paths, which exist to be called from elsewhere. This keeps a page on another site, open in a browser on your network, from using a bridge that has no sign-in.
 
+**Without sign-in, the bridge answers only at its own addresses.** A `/api` or `/ws` request is also answered `403` (`{ "error": "host not allowed" }`) when its `Host` is neither a home network address nor the one in `OPENBRIDGE_PUBLIC_URL`. Home network addresses are an IP address, `localhost`, the machine's own name, a name with no dot, and names ending in `.local`, `.lan`, `.internal`, `.home.arpa` or `.localhost`. This stops a site that points its own domain at your bridge (DNS rebinding) from using it. If you reach the bridge at any other name, such as a public domain or a VPN name, set `OPENBRIDGE_PUBLIC_URL` to that address. With sign-in on this check does not apply, because the session already keeps other sites out.
+
 ---
 
 ## Health & System
