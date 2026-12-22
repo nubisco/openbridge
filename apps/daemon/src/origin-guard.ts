@@ -30,10 +30,18 @@ import { hostname } from 'node:os'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requiresSession } from './auth.js'
 
-function firstHeader(value: string | string[] | undefined): string | undefined {
-  const raw = Array.isArray(value) ? value[0] : value
-  return raw?.split(',')[0]?.trim().toLowerCase() || undefined
+/**
+ * A header as one whole value. Never the first of a comma-separated list: a
+ * comma is legal in a URL host, so `localhost,evil.example` is one name, and
+ * reading only what comes before the comma would take it for `localhost`.
+ */
+function wholeHeader(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value.join(',') : value
+  return raw?.trim().toLowerCase() || undefined
 }
+
+/** A host as a browser sends it: a name or an address, and perhaps a port. Nothing else. */
+const HOST_SHAPE = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d+)?$/
 
 /** The host of OPENBRIDGE_PUBLIC_URL, when it is set and can be read. */
 function publicHost(): string | undefined {
@@ -59,7 +67,7 @@ function publicHost(): string | undefined {
  * itself there would pass as the bridge's own page.
  */
 export function isOwnOrigin(req: FastifyRequest): boolean {
-  const origin = firstHeader(req.headers.origin)
+  const origin = wholeHeader(req.headers.origin)
   if (!origin) return true
   let originHost: string
   try {
@@ -67,7 +75,7 @@ export function isOwnOrigin(req: FastifyRequest): boolean {
   } catch {
     return false
   }
-  const hosts = [firstHeader(req.headers.host), publicHost()]
+  const hosts = [wholeHeader(req.headers.host), publicHost()]
   return hosts.some((host) => host !== undefined && host === originHost)
 }
 
@@ -81,7 +89,7 @@ const LOCAL_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home.arpa
  * make none of these resolve to the bridge under its own origin.
  */
 export function isLocalHost(host: string | undefined): boolean {
-  if (!host) return false
+  if (!host || !HOST_SHAPE.test(host.toLowerCase())) return false
   let name: string
   try {
     name = new URL(`http://${host}`).hostname.toLowerCase().replace(/\.$/, '')
@@ -97,7 +105,7 @@ export function isLocalHost(host: string | undefined): boolean {
 
 /** Whether the request was addressed to this bridge and not to another site's name. */
 export function isOwnHost(req: FastifyRequest): boolean {
-  const host = firstHeader(req.headers.host)
+  const host = wholeHeader(req.headers.host)
   if (isLocalHost(host)) return true
   return host !== undefined && host === publicHost()
 }

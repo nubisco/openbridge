@@ -155,6 +155,22 @@ describe('origin guard against DNS rebinding', () => {
     await app.close()
   })
 
+  it('reads the whole Host, so a name that starts with a local one is still refused', async () => {
+    // A comma is legal in a URL host, and a site can make such a name resolve.
+    const app = await build(false)
+    const host = 'localhost,x.evil.example:8582'
+    expect((await app.inject({ method: 'GET', url: '/api/config', headers: { host } })).statusCode).toBe(403)
+    const write = await app.inject({ method: 'POST', url: '/api/config', headers: { host, origin: `http://${host}` } })
+    expect(write.statusCode).toBe(403)
+    const mixed = await app.inject({
+      method: 'POST',
+      url: '/api/config',
+      headers: { host: 'localhost:8582', origin: 'http://localhost:8582,http://evil.example' },
+    })
+    expect(mixed.statusCode).toBe(403)
+    await app.close()
+  })
+
   it('tells a home network name from a public one', () => {
     for (const host of [
       '10.0.0.5',
@@ -167,7 +183,16 @@ describe('origin guard against DNS rebinding', () => {
     ]) {
       expect(isLocalHost(host), host).toBe(true)
     }
-    for (const host of ['evil.example', 'local.evil.example', '192.168.1.98.evil.example', 'evil.example:8582', '']) {
+    for (const host of [
+      'evil.example',
+      'local.evil.example',
+      '192.168.1.98.evil.example',
+      'evil.example:8582',
+      'localhost,evil.example',
+      'localhost evil.example',
+      'evil.example@localhost',
+      '',
+    ]) {
       expect(isLocalHost(host), host).toBe(false)
     }
     expect(isLocalHost(undefined)).toBe(false)

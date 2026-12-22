@@ -416,6 +416,21 @@ describe('over HTTP', () => {
     })
     expect(forged.statusCode).toBe(403)
 
+    // Nor can a site that pointed its own name at the bridge (DNS rebinding):
+    // its page is same-origin to the browser, and Host gives it away.
+    const rebound = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'sec-fetch-site': 'same-origin',
+        host: 'evil.example:8582',
+        origin: 'http://evil.example:8582',
+      },
+      payload: `${params}&decision=approve&access=control`,
+    })
+    expect(rebound.statusCode).toBe(403)
+
     const approved = await app.inject({
       method: 'POST',
       url: '/oauth/authorize',
