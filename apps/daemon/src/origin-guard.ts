@@ -23,12 +23,28 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return raw?.split(',')[0]?.trim().toLowerCase() || undefined
 }
 
+/** The host of OPENBRIDGE_PUBLIC_URL, when it is set and can be read. */
+function publicHost(): string | undefined {
+  const configured = process.env.OPENBRIDGE_PUBLIC_URL?.trim()
+  if (!configured) return undefined
+  try {
+    return new URL(configured).host.toLowerCase() || undefined
+  } catch {
+    // A malformed address only narrows what is accepted.
+    return undefined
+  }
+}
+
 /**
  * Whether a request comes from this bridge's own page, or from no page at all.
  *
  * The page's host is compared with the host the request was addressed to,
- * and with the one a reverse proxy says it forwarded, so a bridge behind a
- * tunnel that rewrites `Host` still accepts its own page.
+ * and with OPENBRIDGE_PUBLIC_URL, which the person running the bridge sets
+ * when a proxy or tunnel rewrites `Host`.
+ *
+ * `X-Forwarded-Host` is deliberately not trusted. A page on any site may set
+ * it on its own requests, so it says nothing about a proxy: a site that named
+ * itself there would pass as the bridge's own page.
  */
 export function isOwnOrigin(req: FastifyRequest): boolean {
   const origin = firstHeader(req.headers.origin)
@@ -39,7 +55,7 @@ export function isOwnOrigin(req: FastifyRequest): boolean {
   } catch {
     return false
   }
-  const hosts = [firstHeader(req.headers.host), firstHeader(req.headers['x-forwarded-host'])]
+  const hosts = [firstHeader(req.headers.host), publicHost()]
   return hosts.some((host) => host !== undefined && host === originHost)
 }
 

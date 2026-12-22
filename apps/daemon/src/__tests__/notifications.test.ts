@@ -455,18 +455,31 @@ describe('routes', () => {
     await a.close()
   })
 
-  it('accepts its own page behind a proxy that rewrites the host', async () => {
+  it('accepts its own page behind a proxy that rewrites the host, at the configured address', async () => {
+    process.env.OPENBRIDGE_PUBLIC_URL = 'https://openbridge.example.test'
+    try {
+      const a = await app(null)
+      const own = await socket(a, { host: 'localhost:8582', origin: 'https://openbridge.example.test' })
+      openBridgeUpdate(store, '1.6.0', '1.7.0')
+      await settle()
+      expect(own.frames).toHaveLength(1)
+      expect(own.closed()).toBeNull()
+      own.ws.terminate()
+      await a.close()
+    } finally {
+      delete process.env.OPENBRIDGE_PUBLIC_URL
+    }
+  })
+
+  it('refuses another site that names itself in X-Forwarded-Host', async () => {
     const a = await app(null)
-    const own = await socket(a, {
+    const evil = await socket(a, {
       host: 'localhost:8582',
-      'x-forwarded-host': 'openbridge.example.test',
-      origin: 'https://openbridge.example.test',
+      'x-forwarded-host': 'evil.example',
+      origin: 'https://evil.example',
     })
-    openBridgeUpdate(store, '1.6.0', '1.7.0')
     await settle()
-    expect(own.frames).toHaveLength(1)
-    expect(own.closed()).toBeNull()
-    own.ws.terminate()
+    expect(evil.closed()).toBe(1008)
     await a.close()
   })
 

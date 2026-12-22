@@ -6,7 +6,7 @@ intro: 'The OpenBridge daemon exposes a REST API and WebSocket streams, all on p
 
 All REST responses are JSON unless noted. All request bodies must be `Content-Type: application/json`.
 
-**Other websites are refused.** Every `/api` and `/ws` request that a browser marks with an `Origin` other than the bridge's own address is answered `403` (`{ "error": "origin not allowed" }`), whether or not sign-in is on. The bridge's own address is the `Host` the request was sent to, or the `X-Forwarded-Host` a proxy set. Requests with no `Origin` (curl, scripts, the CLI) are not affected, nor are `/api/health`, `/mcp` and the OAuth and discovery paths, which exist to be called from elsewhere. This keeps a page on another site, open in a browser on your network, from using a bridge that has no sign-in.
+**Other websites are refused.** Every `/api` and `/ws` request that a browser marks with an `Origin` other than the bridge's own address is answered `403` (`{ "error": "origin not allowed" }`), whether or not sign-in is on. The bridge's own address is the `Host` the request was sent to, or the one in `OPENBRIDGE_PUBLIC_URL`. Set that variable when a proxy or tunnel in front of the bridge rewrites `Host`. `X-Forwarded-Host` is not trusted, because a page on any site can set it. Requests with no `Origin` (curl, scripts, the CLI) are not affected, nor are `/api/health`, `/mcp` and the OAuth and discovery paths, which exist to be called from elsewhere. This keeps a page on another site, open in a browser on your network, from using a bridge that has no sign-in.
 
 ---
 
@@ -730,7 +730,7 @@ Says what changed, never the row. A frame is sent when a row is added (to everyb
 
 `verb` is `notification.created`, `notification.read` or `notification.cleared`. `id` is the row when one row changed, and `null` when several did. `actor` is `bridge` for a new row and `person` for reading and clearing.
 
-The socket is refused (closed with `1008`) when the browser's `Origin` is not the host the request was sent to, or the `X-Forwarded-Host` a proxy set. With sign-in on, a socket older than 30 minutes is closed with `4001` the next time something would be sent on it: reconnect, which checks the session again.
+The socket is refused (closed with `1008`) when the browser's `Origin` is not the host the request was sent to, or the one in `OPENBRIDGE_PUBLIC_URL`. With sign-in on, a socket older than 30 minutes is closed with `4001` the next time something would be sent on it: reconnect, which checks the session again.
 
 ---
 
