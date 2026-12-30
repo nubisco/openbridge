@@ -1,47 +1,22 @@
 <template>
-  <div class="consent">
-    <NbPanel class="consent__panel">
-      <img class="consent__mark" src="/logo.svg" alt="OpenBridge" width="44" height="44" />
-
-      <p v-if="state === 'loading'" class="consent__note">
-        <NbSpinner size="sm" />
-        Checking the request…
-      </p>
-
-      <template v-else-if="state === 'invalid'">
-        <h1 class="consent__title type-heading-03">This request cannot continue</h1>
-        <NbBanner status="error" variant="inline" :title="reason || 'The connection request is not valid.'" />
-        <p class="consent__note">Nothing was shared. Start the connection again from your application.</p>
-      </template>
-
-      <template v-else-if="state === 'signed-out'">
-        <h1 class="consent__title type-heading-03">Sign in to continue</h1>
-        <p class="consent__note">Sign in to this bridge to decide whether {{ clientName }} may connect.</p>
-        <NbButton variant="primary" @click="signIn">Sign in</NbButton>
-      </template>
-
-      <template v-else>
-        <h1 class="consent__title type-heading-03">Connect {{ clientName }} to OpenBridge?</h1>
-        <p class="consent__note">
-          {{ clientName }} will be able to read your devices, their current readings and recorded history, their events
-          and the bridge logs
-          <template v-if="email">, as {{ email }}</template>
-          . It will return to
-          <strong>{{ redirectHost }}</strong>
-          .
-        </p>
-        <NbCheckbox v-model="allowControl" label="Also allow it to operate devices" />
-        <NbMessage v-if="allowControl" variant="warning">
-          It will be able to switch, open and adjust anything the plugins on this bridge control, including gates and
-          locks. You can disconnect it from Settings at any time.
-        </NbMessage>
-        <div class="consent__row">
-          <NbButton variant="secondary" @click="decide('deny')">Cancel</NbButton>
-          <NbButton variant="primary" @click="decide('approve')">Connect</NbButton>
-        </div>
-      </template>
-    </NbPanel>
-  </div>
+  <NbConsent
+    v-model:selected="selected"
+    page
+    :state="state"
+    :client-name="clientName"
+    product-name="OpenBridge"
+    product-icon="/logo.svg"
+    :account="email || undefined"
+    :permissions="PERMISSIONS"
+    :options="OPTIONS"
+    :return-host="redirectHost || undefined"
+    :revoke-hint="`You can disconnect ${clientName} from Settings at any time.`"
+    :reason="reason || undefined"
+    :busy="deciding"
+    @approve="decide('approve')"
+    @deny="decide('deny')"
+    @sign-in="signIn"
+  />
 </template>
 
 <script setup lang="ts">
@@ -54,8 +29,15 @@
  * answers with a redirect back to the connecting application that the browser
  * itself has to follow. Read only is the default, and control is a separate,
  * explicit choice.
+ *
+ * How the question is asked is the library's (NbConsent), the same in every
+ * Nubisco product. What is asked is here: the permissions and the one option.
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import * as iconEye from '@nubisco/ui/icons/eye'
+import * as iconHistory from '@nubisco/ui/icons/clock-counter-clockwise'
+import * as iconScroll from '@nubisco/ui/icons/scroll'
+import type { IConsentOption, IConsentPermission } from '@nubisco/ui'
 import { useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
@@ -71,12 +53,34 @@ const PARAMS = [
   'code_challenge_method',
 ] as const
 
+/** What a connected application can always do: read, and nothing else. */
+const PERMISSIONS: IConsentPermission[] = [
+  { label: 'See your devices and their current readings', icon: iconEye },
+  { label: 'Read recorded history and events', icon: iconHistory },
+  { label: 'Read the bridge logs', icon: iconScroll },
+]
+
+/** Control is never part of the request. The person adds it, or does not. */
+const CONTROL = 'control'
+const OPTIONS: IConsentOption[] = [
+  {
+    id: CONTROL,
+    label: 'Also allow it to operate devices',
+    helper: 'Switch, open and adjust anything the plugins on this bridge control.',
+    warningTitle: 'This includes gates and locks',
+    warning: 'It will be able to open them without asking you here again.',
+  },
+]
+
 const state = ref<'loading' | 'invalid' | 'signed-out' | 'consent'>('loading')
 const clientName = ref('')
 const email = ref('')
 const redirectHost = ref('')
 const reason = ref('')
-const allowControl = ref(false)
+const selected = ref<string[]>([])
+const allowControl = computed(() => selected.value.includes(CONTROL))
+/** The form post is on its way: no second answer. */
+const deciding = ref(false)
 
 function params(): URLSearchParams {
   const qs = new URLSearchParams()
@@ -125,6 +129,8 @@ function signIn() {
 
 /** Only a real form post lets the browser follow the redirect to the application. */
 function decide(decision: 'approve' | 'deny') {
+  if (deciding.value) return
+  deciding.value = true
   const form = document.createElement('form')
   form.method = 'post'
   form.action = '/oauth/authorize'
@@ -142,48 +148,3 @@ function decide(decision: 'approve' | 'deny') {
   form.submit()
 }
 </script>
-
-<style scoped lang="scss">
-/* The sign-in card's shape, on purpose: this is the bridge's other front door. */
-.consent {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: var(--nb-spacing-16);
-  background: var(--nb-c-bg-soft);
-
-  &__panel {
-    width: min(100%, 28rem);
-    display: grid;
-    gap: var(--nb-spacing-16);
-    text-align: center;
-  }
-
-  &__title {
-    margin: 0;
-    color: var(--nb-c-text);
-  }
-
-  &__mark {
-    display: block;
-    width: 44px;
-    height: 44px;
-    margin-inline: auto;
-  }
-
-  &__note {
-    margin: 0;
-    color: var(--nb-c-text-muted);
-
-    strong {
-      color: var(--nb-c-text);
-    }
-  }
-
-  &__row {
-    display: flex;
-    gap: var(--nb-spacing-8);
-    justify-content: center;
-  }
-}
-</style>

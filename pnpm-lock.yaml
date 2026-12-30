@@ -168,8 +168,8 @@ importers:
         specifier: ^1.1.0
         version: 1.1.0
       '@nubisco/ui':
-        specifier: ^5.48.0
-        version: 5.48.0(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))
+        specifier: ^5.76.0
+        version: 5.76.0(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -923,14 +923,6 @@ packages:
       '@nubisco/ui': ^5.40.0
       vue: ^3.5.0
 
-  '@nubisco/ui@5.48.0':
-    resolution: {integrity: sha512-1m6YA9bHZirs0xyTAjc0nBNh2cMK0O6A6rSsl8P2RAQLSZDez7kf3OsAaiUb7SAU9I6dAPANYRzJuWgtbjtsuA==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      pixi.js: ^8.0.0
-      vue: ^3.5.30
-      vue-i18n: ^11.3.0
-
   '@nubisco/ui@5.50.1':
     resolution: {integrity: sha512-xqlejHmiwEvE6P69IIdiXqnWrdm/OzcnC6DOjliYzUC/S4EkRLNwBdLL+HzuFA4BoOpanN5RI5Q2V5PbUfU+0Q==}
     engines: {node: '>=20.0.0'}
@@ -938,6 +930,18 @@ packages:
       pixi.js: ^8.0.0
       vue: ^3.5.30
       vue-i18n: ^11.3.0
+
+  '@nubisco/ui@5.76.0':
+    resolution: {integrity: sha512-u9OE4NUQt354YxqXjN+5VyPTPB+lhbiJOa2cyXlTRt878JoH9jDXe4+95WkTiCzhlTO1J4sUei8jJI26aJpQ7A==}
+    engines: {node: '>=20.0.0'}
+    peerDependencies:
+      monaco-editor: '>=0.50.0'
+      pixi.js: ^8.0.0
+      vue: ^3.5.30
+      vue-i18n: ^11.3.0
+    peerDependenciesMeta:
+      monaco-editor:
+        optional: true
 
   '@octokit/auth-token@6.0.0':
     resolution: {integrity: sha512-P4YJBPdPSpWTQ1NU4XYdvHvXJJDxM6YwpS0FZHRgP7YFkdVxsWcpWGy/NVqlAA7PcPCnMacXlRm1y2PFZRWL/w==}
@@ -5125,13 +5129,13 @@ snapshots:
       - universal-cookie
       - vite
 
-  '@nubisco/ui@5.48.0(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))':
+  '@nubisco/ui@5.50.1(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))':
     dependencies:
       pixi.js: 8.19.0
       vue: 3.5.44(typescript@5.9.3)
       vue-i18n: 11.3.0(vue@3.5.44(typescript@5.9.3))
 
-  '@nubisco/ui@5.50.1(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))':
+  '@nubisco/ui@5.76.0(pixi.js@8.19.0)(vue-i18n@11.3.0(vue@3.5.44(typescript@5.9.3)))(vue@3.5.44(typescript@5.9.3))':
     dependencies:
       pixi.js: 8.19.0
       vue: 3.5.44(typescript@5.9.3)

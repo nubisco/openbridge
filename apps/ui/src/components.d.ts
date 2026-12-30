@@ -20,6 +20,7 @@ declare module 'vue' {
     NbCard: typeof import('@nubisco/ui/components/Card')['NbCard']
     NbCardGrid: typeof import('@nubisco/ui/components/CardGrid')['NbCardGrid']
     NbCheckbox: typeof import('@nubisco/ui/components/Checkbox')['NbCheckbox']
+    NbConsent: typeof import('@nubisco/ui/components/Consent')['NbConsent']
     NbContainedList: typeof import('@nubisco/ui/components/ContainedList')['NbContainedList']
     NbContainedListItem: typeof import('@nubisco/ui/components/ContainedListItem')['NbContainedListItem']
     NbCopyButton: typeof import('@nubisco/ui/components/CopyButton')['NbCopyButton']
