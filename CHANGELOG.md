@@ -1,3 +1,10 @@
+## [1.49.4](https://github.com/nubisco/openbridge/compare/v1.49.3...v1.49.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **ui:** the connect screen is the library's NbConsent, on @nubisco/ui 5.76.0 ([#74](https://github.com/nubisco/openbridge/issues/74)) ([1e0700a](https://github.com/nubisco/openbridge/commit/1e0700a170d73446b5365fc7c13e53fe5ef0d510))
+
 ## [1.49.3](https://github.com/nubisco/openbridge/compare/v1.49.2...v1.49.3) (2026-12-22)
 
 
